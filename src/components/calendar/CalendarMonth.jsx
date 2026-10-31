@@ -15,7 +15,16 @@ export default function CalendarMonth() {
   })
   const [interventi, setInterventi] = useState([])
   const [operatori, setOperatori] = useState([])
-  const [operatoreFiltro, setOperatoreFiltro] = useState("")
+  // null = tutti; [] = nessuno. La selezione si conserva tornando dagli interventi.
+  const [operatoriFiltro, setOperatoriFiltro] = useState(() => {
+    try {
+      const salvati = JSON.parse(sessionStorage.getItem("calendario_operatori") || "null")
+      return Array.isArray(salvati) ? salvati.map(String) : null
+    } catch { return null }
+  })
+  const [sceltaOperatoriAperta, setSceltaOperatoriAperta] = useState(false)
+  const [vistaOre, setVistaOre] = useState("ore")
+  const [oreAttese, setOreAttese] = useState(8)
   const [isMobile, setIsMobile] = useState(() => window.innerWidth <= 768)
   const [giornoSelezionato, setGiornoSelezionato] = useState(() => {
     const giornoSalvato = sessionStorage.getItem("calendario_giorno")
@@ -108,52 +117,96 @@ export default function CalendarMonth() {
     return giorni
   }, [mese])
 
+  useEffect(() => {
+    sessionStorage.setItem("calendario_operatori", JSON.stringify(operatoriFiltro))
+  }, [operatoriFiltro])
+
+  function operatoreVisibile(id) {
+    return operatoriFiltro === null || operatoriFiltro.includes(String(id))
+  }
+
+  const operatoriVisibili = useMemo(() => {
+    // Conserva anche operatori presenti nello storico ma non più nell'anagrafica.
+    const tutti = new Map(operatori.map(op => [String(op.id), op]))
+    interventi.forEach(intervento => (intervento.ore_operatori || []).forEach(riga => {
+      if (riga.operatori?.id != null && !tutti.has(String(riga.operatori.id))) {
+        tutti.set(String(riga.operatori.id), riga.operatori)
+      }
+    }))
+    return [...tutti.values()].sort((a, b) => (a.nome || "").localeCompare(b.nome || "", "it"))
+  }, [operatori, interventi])
+
+  const operatoriScelti = operatoriVisibili.filter(op => operatoreVisibile(op.id))
+
+  function siglaOperatore(id) {
+    const indice = operatoriVisibili.findIndex(op => String(op.id) === String(id))
+    const nome = operatoriVisibili[indice]?.nome || "Operatore"
+    const base = nome.replace(/\s+/g, "").slice(0, 3).toUpperCase()
+    const omonimi = operatoriVisibili.filter(op => (op.nome || "Operatore").replace(/\s+/g, "").slice(0, 3).toUpperCase() === base)
+    return omonimi.length > 1 ? `${base}${omonimi.findIndex(op => String(op.id) === String(id)) + 1}` : base
+  }
+
+  function cambiaOperatore(id) {
+    const codice = String(id)
+    setOperatoriFiltro(precedenti => {
+      const attuali = precedenti === null ? operatoriVisibili.map(op => String(op.id)) : precedenti
+      return attuali.includes(codice) ? attuali.filter(x => x !== codice) : [...attuali, codice]
+    })
+  }
+
+  const orePerData = useMemo(() => {
+    const risultato = new Map()
+    interventi.forEach(intervento => {
+      if (!risultato.has(intervento.data)) risultato.set(intervento.data, new Map())
+      const oreGiorno = risultato.get(intervento.data)
+      ;(intervento.ore_operatori || []).forEach(riga => {
+        if (riga.operatori?.id == null) return
+        const id = String(riga.operatori.id)
+        const ore = Number(String(riga.ore || 0).replace(",", "."))
+        if (Number.isFinite(ore)) oreGiorno.set(id, (oreGiorno.get(id) || 0) + ore)
+      })
+    })
+    return risultato
+  }, [interventi])
+
   function interventiDelGiorno(giorno) {
     if (!giorno) return []
-
-    return interventi.filter((intervento) => {
+    return interventi.filter(intervento => {
       if (intervento.data !== giorno.format("YYYY-MM-DD")) return false
-      if (!operatoreFiltro) return true
+      if (operatoriFiltro === null) return true
+      return intervento.ore_operatori?.some(riga => operatoreVisibile(riga.operatori?.id))
+    })
+  }
 
-      return intervento.ore_operatori?.some(
-        (riga) => String(riga.operatori?.id) === String(operatoreFiltro)
-      )
+  function riepilogoOperatori(giorno) {
+    if (!giorno) return []
+    const ore = orePerData.get(giorno.format("YYYY-MM-DD"))
+    const controlla = !giorno.startOf("day").isAfter(dayjs().startOf("day")) && giorno.day() !== 0 && giorno.day() !== 6
+    return operatoriScelti.map(op => {
+      const totale = ore?.get(String(op.id)) || 0
+      return { ...op, ore: totale, mancanti: controlla ? Math.max(0, (isMobile ? 8 : oreAttese) - totale) : 0 }
     })
   }
 
   function oreDelGiorno(giorno) {
-    return interventiDelGiorno(giorno).reduce((totale, intervento) => {
-      const ore = intervento.ore_operatori || []
+    return interventiDelGiorno(giorno).reduce((totale, intervento) => totale +
+      (intervento.ore_operatori || []).filter(riga => operatoreVisibile(riga.operatori?.id))
+        .reduce((somma, riga) => {
+          const ore = Number(String(riga.ore || 0).replace(",", "."))
+          return somma + (Number.isFinite(ore) ? ore : 0)
+        }, 0), 0)
+  }
 
-      const oreFiltrate = operatoreFiltro
-        ? ore.filter(
-            (riga) => String(riga.operatori?.id) === String(operatoreFiltro)
-          )
-        : ore
-
-      return (
-        totale +
-        oreFiltrate.reduce(
-          (somma, riga) => somma + Number(riga.ore || 0),
-          0
-        )
-      )
-    }, 0)
+  function formatoOre(ore) {
+    return Number(ore.toFixed(2)).toLocaleString("it-IT")
   }
 
   function coloreGiorno(giorno) {
-    if (!giorno) return "white"
-
-    const oggi = dayjs().startOf("day")
-    const dataGiorno = giorno.startOf("day")
-    const ore = oreDelGiorno(giorno)
-    const weekend = giorno.day() === 0 || giorno.day() === 6
-
-    if (dataGiorno.isAfter(oggi)) return "white"
-    if (weekend && ore === 0) return "white"
-    if (ore >= 8) return "#d8f5d0"
-    if (ore > 0) return "#fff3bf"
-    return "#ffc9c9"
+    if (!giorno || giorno.startOf("day").isAfter(dayjs().startOf("day"))) return "white"
+    const righe = riepilogoOperatori(giorno)
+    if (!righe.length || giorno.day() === 0 || giorno.day() === 6) return "white"
+    if (righe.some(op => op.mancanti > 0)) return isMobile ? "#ffc9c9" : "#fff3bf"
+    return "#d8f5d0"
   }
 
   function selezionaGiorno(giorno) {
@@ -224,20 +277,50 @@ export default function CalendarMonth() {
             </button>
           </div>
 
-          <select
-            style={select}
-            value={operatoreFiltro}
-            onChange={(e) => setOperatoreFiltro(e.target.value)}
-          >
-            <option value="">Tutti operatori</option>
-
-            {operatori.map((op) => (
-              <option key={op.id} value={op.id}>
-                {op.nome}
-              </option>
+          <button type="button" style={{ ...select, textAlign: "left", cursor: "pointer", minHeight: 44 }}
+            aria-expanded={sceltaOperatoriAperta} aria-controls="scelta-operatori-calendario"
+            onClick={() => setSceltaOperatoriAperta(!sceltaOperatoriAperta)}>
+            Operatori: {operatoriFiltro === null ? "tutti" : `${operatoriScelti.length} selezionati`} ▾
+          </button>
+          {sceltaOperatoriAperta && (
+            <div id="scelta-operatori-calendario" style={operatorPicker}>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button type="button" style={button} onClick={() => setOperatoriFiltro(null)}>Tutti</button>
+                <button type="button" style={button} onClick={() => setOperatoriFiltro([])}>Nessuno</button>
+                <button type="button" style={button} onClick={() => setSceltaOperatoriAperta(false)}>Fatto</button>
+              </div>
+              <div style={{ maxHeight: 240, overflowY: "auto" }}>
+                {operatoriVisibili.map(op => (
+                  <label key={op.id} style={operatorLabel}>
+                    <input type="checkbox" checked={operatoreVisibile(op.id)} onChange={() => cambiaOperatore(op.id)} style={{ width: 22, height: 22 }} />
+                    {op.nome}
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+          {!isMobile && <>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
+            {[['ore', 'Ore per operatore'], ['mancanti', 'Solo ore mancanti']].map(([valore, testo]) => (
+              <button key={valore} type="button" aria-pressed={vistaOre === valore}
+                onClick={() => setVistaOre(valore)}
+                style={{ ...button, minHeight: 44, background: vistaOre === valore ? "#1976d2" : "white", color: vistaOre === valore ? "white" : "#222" }}>{testo}</button>
             ))}
-          </select>
+          </div>
+          <label style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10, fontSize: 14 }}>
+            Ore giornaliere previste
+            <input type="number" min="0.5" max="24" step="0.5" value={oreAttese}
+              onChange={e => { const n = Number(e.target.value); if (n >= 0.5 && n <= 24) setOreAttese(n) }}
+              style={{ width: 64, minHeight: 40, fontSize: 16, boxSizing: "border-box" }} />
+          </label>
+          <div style={{ fontSize: 12, color: "#555", marginBottom: 10 }}>
+            Ore mancanti: lunedì–venerdì fino a oggi. Sono ore non ancora registrate, incluse eventuali ferie o assenze.
+          </div>
 
+
+          </>}
+          {isMobile && <div style={{ fontSize: 12, marginBottom: 10 }}>Rosso: almeno un operatore selezionato ha meno di 8 ore. Tocca il giorno per vedere chi.</div>}
+          {operatoriScelti.length === 0 && <p>Seleziona almeno un operatore.</p>}
           <div style={weekGrid}>
             {["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"].map((g) => (
               <div key={g} style={weekDay}>
@@ -248,8 +331,9 @@ export default function CalendarMonth() {
 
           <div style={calendarGrid}>
             {giorniCalendario.map((giorno, index) => {
-              const ore = giorno ? oreDelGiorno(giorno) : 0
-              const lista = giorno ? interventiDelGiorno(giorno) : []
+              const riepilogo = giorno ? riepilogoOperatori(giorno) : []
+              const righeVisibili = vistaOre === "mancanti" ? riepilogo.filter(op => op.mancanti > 0) : riepilogo
+              const giornoControllabile = giorno && !giorno.startOf("day").isAfter(dayjs().startOf("day")) && giorno.day() !== 0 && giorno.day() !== 6
               const selezionato =
                 giornoSelezionato === giorno?.format("YYYY-MM-DD")
 
@@ -274,10 +358,21 @@ export default function CalendarMonth() {
                   {giorno && (
                     <>
                       <div style={{ ...dayNumber, ...(isMobile ? dayNumberMobile : {}) }}>{giorno.date()}</div>
-                      <div style={{ ...dayInfo, ...(isMobile ? dayInfoMobile : {}) }}>{ore > 0 ? `${ore}h` : "-"}</div>
-                      {lista.length > 0 && (
-                        <div style={{ ...dayInfo, ...(isMobile ? dayInfoMobile : {}) }}>{lista.length} int.</div>
+                      {isMobile ? <>
+                        <div style={dayInfoMobile}>{oreDelGiorno(giorno) > 0 ? `${formatoOre(oreDelGiorno(giorno))}h` : "–"}</div>
+                        {interventiDelGiorno(giorno).length > 0 && <div style={dayInfoMobile}>{interventiDelGiorno(giorno).length} int.</div>}
+                      </> : <>
+                      {righeVisibili.map(op => (
+                        <div key={op.id} title={`${op.nome}: ${formatoOre(op.ore)} ore${op.mancanti > 0 ? `, mancano ${formatoOre(op.mancanti)} ore` : ""}`}
+                          style={{ ...operatorDay, ...(isMobile ? { fontSize: 11, padding: "5px 1px", display: "block" } : {}), background: op.mancanti > 0 ? "#ffe3e3" : op.ore >= oreAttese ? "#d8f5d0" : "#f2f2f2", color: op.mancanti > 0 ? "#a61b1b" : "#193c25" }}>
+                          <span style={{ overflowWrap: "normal", wordBreak: "normal", whiteSpace: isMobile ? "nowrap" : "normal" }}>{isMobile ? siglaOperatore(op.id) : op.nome}</span>
+                          <span style={{ fontWeight: 800, whiteSpace: "nowrap" }}>{vistaOre === "mancanti" ? `−${formatoOre(op.mancanti)}h` : `${formatoOre(op.ore)}h`}</span>
+                        </div>
+                      ))}
+                      {vistaOre === "mancanti" && righeVisibili.length === 0 && (
+                        <div style={dayInfo}>{giornoControllabile && riepilogo.length ? "✓" : "–"}</div>
                       )}
+                      </>}
                     </>
                   )}
                 </div>
@@ -308,6 +403,15 @@ export default function CalendarMonth() {
                 ➡️ Giorno dopo
               </button>
             </div>
+          </div>
+
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 15 }}>
+            {riepilogoOperatori(dayjs(giornoSelezionato)).map(op => (
+              <div key={op.id} style={{ ...operatorDay, display: "block", padding: "8px 10px", fontSize: 14, background: op.mancanti > 0 ? "#ffe3e3" : "#eef6ee" }}>
+                <strong>{op.nome}: {formatoOre(op.ore)} ore</strong>
+                {op.mancanti > 0 && <div style={{ color: "#a61b1b" }}>Mancano {formatoOre(op.mancanti)} ore</div>}
+              </div>
+            ))}
           </div>
 
           {interventiSelezionati.length === 0 ? (
@@ -365,12 +469,7 @@ export default function CalendarMonth() {
                       {intervento.ore_operatori?.length > 0 ? (
                         <ul>
                           {intervento.ore_operatori
-                            .filter((riga) =>
-                              operatoreFiltro
-                                ? String(riga.operatori?.id) ===
-                                  String(operatoreFiltro)
-                                : true
-                            )
+                            .filter(riga => operatoreVisibile(riga.operatori?.id))
                             .map((riga, i) => (
                               <li key={i}>
                                 {riga.operatori?.nome || "Operatore"} - {" "}
@@ -426,14 +525,14 @@ const title = {
 
 const layout = {
   display: "grid",
-  gridTemplateColumns: "430px 1fr",
+  gridTemplateColumns: "minmax(0, 1fr)",
   gap: "18px",
   alignItems: "start",
 }
 
 const calendarPanel = {
-  position: "sticky",
-  top: "10px",
+  position: "static",
+  minWidth: 0,
   background: "#fff",
   border: "1px solid #ddd",
   borderRadius: "12px",
@@ -473,7 +572,7 @@ const select = {
 
 const weekGrid = {
   display: "grid",
-  gridTemplateColumns: "repeat(7, 1fr)",
+  gridTemplateColumns: "repeat(7, minmax(0, 1fr))",
   gap: "5px",
   marginBottom: "5px",
 }
@@ -487,7 +586,7 @@ const weekDay = {
 
 const calendarGrid = {
   display: "grid",
-  gridTemplateColumns: "repeat(7, 1fr)",
+  gridTemplateColumns: "repeat(7, minmax(0, 1fr))",
   gap: "5px",
 }
 
@@ -510,7 +609,7 @@ const dayInfo = {
 }
 
 const detailsBox = {
-  minHeight: "calc(100vh - 100px)",
+  minHeight: 0,
   padding: "18px",
   borderRadius: "12px",
   border: "3px solid #1976d2",
@@ -641,3 +740,7 @@ const headerButtonsMobile = { width: "100%" }
 const cardMobile = { padding: "10px" }
 const cardContentMobile = { gridTemplateColumns: "1fr", gap: "10px" }
 const cardActionsMobile = { flexDirection: "row", flexWrap: "wrap", width: "100%" }
+
+const operatorPicker = { border: "1px solid #ccc", borderRadius: 8, padding: 10, marginBottom: 12, background: "#fff" }
+const operatorLabel = { display: "flex", alignItems: "center", gap: 10, padding: "8px 0", minHeight: 44, boxSizing: "border-box", cursor: "pointer" }
+const operatorDay = { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 4, borderRadius: 4, padding: "6px 5px", marginTop: 4, fontSize: 13, lineHeight: 1.3, fontWeight: 500 }

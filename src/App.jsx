@@ -1,5 +1,6 @@
 import { BrowserRouter as Router, Routes, Route, useNavigate, useLocation } from "react-router-dom"
 import { useState } from "react"
+import "./content.css"
 
 // PAGINE
 import InterventiPage from "./pages/InterventiPage"
@@ -182,13 +183,7 @@ export default function App() {
     <Router>
       <Menu />
 
-      <div
-        style={{
-          maxWidth: "1000px",
-          margin: "0 auto",
-          padding: "10px"
-        }}
-      >
+      <div className="app-content">
         <Routes>
           <Route path="/" element={<CalendarMonth />} />
           <Route path="/interventi" element={<InterventiPage />} />

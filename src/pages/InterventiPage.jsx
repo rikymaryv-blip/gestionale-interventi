@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { supabase } from "../supabaseClient"
 import dayjs from "dayjs"
 import { useNavigate, useSearchParams } from "react-router-dom"
+
+const ordineItaliano = new Intl.Collator("it", { sensitivity: "base", numeric: true })
 
 export default function InterventiPage() {
   const navigate = useNavigate()
@@ -17,6 +19,7 @@ export default function InterventiPage() {
   const [operatoriDB, setOperatoriDB] = useState([])
   const [showClienti, setShowClienti] = useState(false)
   const [interventi, setInterventi] = useState([])
+  const [fornitoriPerCarrello, setFornitoriPerCarrello] = useState({})
 
   const [editingId, setEditingId] = useState(null)
   const [saving, setSaving] = useState(false)
@@ -1598,7 +1601,7 @@ export default function InterventiPage() {
     return materialiSelezionati.some((x) => x.key === key)
   }
 
-  function toggleMaterialeSelezionato(materiale, fonteId = "", tipoFonte = "") {
+  function toggleMaterialeSelezionato(materiale, fonteId = "", tipoFonte = "", carrelloId = null) {
     const key = chiaveMaterialeScelto(materiale, fonteId)
 
     setMaterialiSelezionati((prev) => {
@@ -1619,6 +1622,7 @@ export default function InterventiPage() {
           codice: String(materiale?.codice || "").trim(),
           descrizione: String(materiale?.descrizione || "").trim(),
           quantita: quantitaIniziale,
+          carrello_id: carrelloId,
           quantita_originale_bolla: tipoFonte === "bolla" ? quantitaBolla : null,
         },
       ]
@@ -1697,8 +1701,9 @@ export default function InterventiPage() {
             codice: m.codice || "",
             descrizione: m.descrizione || "",
             quantita: Number(m.quantita),
+            ...(m.carrello_id && { carrello_id: m.carrello_id }),
           })
-          .select("id, codice, descrizione, quantita")
+          .select("id, codice, descrizione, quantita, carrello_id")
           .single()
 
         if (error) throw error
@@ -1706,6 +1711,7 @@ export default function InterventiPage() {
           esistenti.push(inserito)
           nuoviInseriti.push({
             id: inserito.id,
+            carrello_id: inserito.carrello_id,
             codice: inserito.codice || "",
             descrizione: inserito.descrizione || "",
             quantita: inserito.quantita ?? Number(m.quantita),
@@ -2428,6 +2434,7 @@ export default function InterventiPage() {
       operatori: operatoriCaricati,
       materiali: (mats || []).map((m) => ({
         id: m.id,
+        carrello_id: m.carrello_id,
         codice: m.codice || "",
         descrizione: m.descrizione || "",
         quantita: m.codice === "BOLLA" ? 0 : m.quantita || 1,
@@ -2665,6 +2672,7 @@ export default function InterventiPage() {
           intervento_id: int.id,
           codice: m.codice || "",
           descrizione: m.descrizione || "",
+          ...(m.carrello_id && { carrello_id: m.carrello_id }),
           quantita:
             m.codice === "BOLLA"
               ? 0
@@ -2700,9 +2708,67 @@ export default function InterventiPage() {
     }
   }
 
+  const carrelliMateriali = useMemo(
+    () => [...new Set(form.materiali.map((m) => m.carrello_id).filter(Boolean))].sort().join(","),
+    [form.materiali]
+  )
+
+  useEffect(() => {
+    if (!carrelliMateriali) return
+
+    let annullato = false
+    async function caricaFornitoriMateriali() {
+      const ids = carrelliMateriali.split(",")
+      const risultati = []
+      for (let offset = 0; offset < ids.length; offset += 100) {
+        const { data, error } = await supabase
+          .from("bolle_acquisto")
+          .select("id, insieme_carrello")
+          .in("id", ids.slice(offset, offset + 100))
+
+        if (annullato) return
+        if (error) {
+          console.error("Errore caricamento fornitori materiali", error)
+          continue
+        }
+        risultati.push(...(data || []))
+      }
+
+      setFornitoriPerCarrello(
+        Object.fromEntries(risultati.map((fonte) => [
+          fonte.id,
+          String(fonte.insieme_carrello || "").trim(),
+        ]))
+      )
+    }
+
+    void caricaFornitoriMateriali()
+    return () => { annullato = true }
+  }, [carrelliMateriali])
+
+  const materialiPerFornitore = useMemo(() => {
+    const gruppi = new Map()
+    form.materiali.forEach((materiale, indice) => {
+      const nome = fornitoriPerCarrello[materiale.carrello_id] || ""
+      const chiave = nome.toLocaleLowerCase("it")
+      if (!gruppi.has(chiave)) gruppi.set(chiave, { nome, righe: [] })
+      gruppi.get(chiave).righe.push({ materiale, indice })
+    })
+
+    return [...gruppi.values()]
+      .sort((a, b) => Number(!a.nome) - Number(!b.nome) || ordineItaliano.compare(a.nome, b.nome))
+      .map((gruppo) => ({
+        ...gruppo,
+        righe: gruppo.righe.sort(({ materiale: a }, { materiale: b }) =>
+          ordineItaliano.compare(a.descrizione || a.codice, b.descrizione || b.codice) ||
+          ordineItaliano.compare(a.codice, b.codice)
+        ),
+      }))
+  }, [form.materiali, fornitoriPerCarrello])
+
   return (
     <>
-      <div style={isMobile ? pageMobile : page}>
+      <div className="interventi-page" style={isMobile ? pageMobile : page}>
       <h2 style={isMobile ? { marginTop: 0, fontSize: 22 } : { marginTop: 0 }}>Interventi</h2>
 
       <div style={isMobile ? layoutMobile : layout}>
@@ -3707,7 +3773,7 @@ export default function InterventiPage() {
                                 type="button"
                                 key={`cerca_${gruppo.id}_${p.id}`}
                                 onClick={() =>
-                                  toggleMaterialeSelezionato(p, `carrello_${gruppo.id}`)
+                                  toggleMaterialeSelezionato(p, `carrello_${gruppo.id}`, "carrello", gruppo.id)
                                 }
                                 style={{
                                   ...preferitoMaterialeCardNuovo,
@@ -3781,66 +3847,66 @@ export default function InterventiPage() {
               <div style={emptyBox}>Nessun materiale inserito.</div>
             )}
 
-            {form.materiali.map((m, i) => {
-              if (m.codice === "BOLLA") {
-                return (
-                  <div
-                    key={i}
-                    ref={i === form.materiali.length - 1 ? ultimoMaterialeRef : null}
-                    style={isMobile ? bollaBoxMobile : bollaBox}
-                  >
-                    <div>{m.descrizione}</div>
+            {materialiPerFornitore.map(({ nome, righe }) => (
+              <section key={nome} style={materialGroup}>
+                <h4 style={materialGroupTitle}>{nome || "Fornitore non indicato"}</h4>
+                {righe.map(({ materiale: m, indice: i }) => {
+                  if (m.codice === "BOLLA") {
+                    return (
+                      <div
+                        key={m.id ?? i}
+                        ref={i === form.materiali.length - 1 ? ultimoMaterialeRef : null}
+                        style={isMobile ? bollaBoxMobile : bollaBox}
+                      >
+                        <div>{m.descrizione}</div>
 
-                    <button
-                      type="button"
-                      onClick={() => ripristinaBolla(m)}
-                      style={warningButton}
+                        <button
+                          type="button"
+                          onClick={() => ripristinaBolla(m)}
+                          style={warningButton}
+                        >
+                          ↩ Ripristina bolla
+                        </button>
+                      </div>
+                    )
+                  }
+
+                  return (
+                    <div
+                      key={m.id ?? i}
+                      ref={i === form.materiali.length - 1 ? ultimoMaterialeRef : null}
+                      style={isMobile ? materialCardMobile : materialRow}
                     >
-                      ↩ Ripristina bolla
-                    </button>
-                  </div>
-                )
-              }
-
-              return (
-                <div
-                  key={i}
-                  ref={i === form.materiali.length - 1 ? ultimoMaterialeRef : null}
-                  style={isMobile ? materialCardMobile : materialRow}
-                >
-                  <div style={isMobile ? materialCardTestoMobile : { flex: 1 }}>
-                    {isMobile ? (
-                      <>
-                        <div style={materialCodiceMobile}>{m.codice || "Senza codice"}</div>
+                      <div style={materialCardTestoMobile}>
                         <div style={materialDescrizioneMobile}>{m.descrizione || "Senza descrizione"}</div>
-                      </>
-                    ) : (
-                      <>{m.codice || "-"} — {m.descrizione || "-"}</>
-                    )}
-                  </div>
+                        {m.codice && <div style={materialCodiceMobile}>{m.codice}</div>}
+                      </div>
 
-                  <div style={isMobile ? materialAzioniMobile : { display: "flex", alignItems: "center", gap: 8 }}>
-                    {isMobile && <span style={materialQtaLabelMobile}>Q.tà</span>}
-                    <input
-                      type="number"
-                      min="0"
-                      step="1"
-                      inputMode="numeric"
-                      enterKeyHint="done"
-                      value={m.quantita}
-                      onFocus={(e) => e.currentTarget.select()}
-                      onClick={(e) => e.currentTarget.select()}
-                      onChange={(e) => aggiornaQuantitaMateriale(i, e.target.value)}
-                      style={isMobile ? materialQtaInputMobile : { ...inputFull, width: 70, marginBottom: 0 }}
-                    />
+                      <div style={isMobile ? materialAzioniMobile : { display: "flex", alignItems: "center", gap: 8 }}>
+                        <span style={materialQtaLabelMobile}>Q.tà</span>
+                        <input
+                          type="number"
+                          min="0"
+                          step="1"
+                          inputMode="numeric"
+                          enterKeyHint="done"
+                          aria-label={`Quantità ${m.descrizione || m.codice}`}
+                          value={m.quantita}
+                          onFocus={(e) => e.currentTarget.select()}
+                          onClick={(e) => e.currentTarget.select()}
+                          onChange={(e) => aggiornaQuantitaMateriale(i, e.target.value)}
+                          style={isMobile ? materialQtaInputMobile : { ...inputFull, width: 100, minHeight: 44, marginBottom: 0 }}
+                        />
 
-                    <button onClick={() => eliminaMateriale(i)} style={dangerSmall}>
-                      ❌
-                    </button>
-                  </div>
-                </div>
-              )
-            })}
+                        <button type="button" aria-label={`Rimuovi ${m.descrizione || m.codice}`} onClick={() => eliminaMateriale(i)} style={dangerSmall}>
+                          ❌
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </section>
+            ))}
           </div>
 
           <div style={isMobile ? sectionMobile : section}>
@@ -4383,7 +4449,7 @@ const sideColumnMobile = {
 
 const layout = {
   display: "grid",
-  gridTemplateColumns: "1fr 210px",
+  gridTemplateColumns: "minmax(0, 1fr) 225px",
   gap: 16,
   alignItems: "start",
 }
@@ -4509,12 +4575,25 @@ const bollaBox = {
   flexWrap: "wrap",
 }
 
+const materialGroup = {
+  marginTop: 16,
+}
+
+const materialGroupTitle = {
+  margin: 0,
+  padding: "10px 12px",
+  borderRadius: 8,
+  background: "#eef4fb",
+  color: "#173b61",
+}
+
 const materialRow = {
-  display: "flex",
-  gap: 10,
+  display: "grid",
+  gridTemplateColumns: "minmax(0, 1fr) auto",
+  gap: 20,
   alignItems: "center",
-  borderBottom: "1px solid #eee",
-  padding: "6px 0",
+  borderBottom: "1px solid #e0e6ee",
+  padding: "12px",
 }
 
 const savedCard = {

@@ -1,0 +1,9 @@
+.app-content {
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: 10px;
+}
+
+.app-content:has(> .interventi-page) {
+  max-width: 1600px;
+}

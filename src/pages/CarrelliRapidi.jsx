@@ -377,7 +377,7 @@ function PhotoImporter({onImported}){
     if(!code||code.length>120||typeof image!=="string"||!/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(image))throw Error("Foto o codice non valido.")
     return [code,image]
    })
-   const articles=Array.isArray(data.articles)?data.articles.map(r=>({id:clean(r.id),code:clean(r.code),description:clean(r.description),brand:clean(r.brand),group:clean(r.group),series:clean(r.series)})):null
+   const articles=Array.isArray(data.articles)?data.articles.map(r=>({id:clean(r.id),code:clean(r.code),description:clean(r.description),brand:clean(r.brand),group:clean(r.group),series:clean(r.series),personalCode:clean(r.personalCode),personalGroup:clean(r.personalGroup)})):null
    if(articles&&(articles.length>50000||articles.some(r=>!r.id||!r.description)))throw Error("Archivio articoli non valido.")
    const db=await openPhotos()
    await new Promise((resolve,reject)=>{
@@ -400,7 +400,7 @@ function PhotoImporter({onImported}){
 
 function RicercaCompleta({selected:rawSelected,getKey,onToggle,onQuantity,existing:rawExisting}){
  const selected=asArray(rawSelected),existing=asArray(rawExisting),rev=React.useContext(PhotoContext)
- const [articles,setArticles]=useState([]),[photoCodes,setPhotoCodes]=useState([]),[query,setQuery]=useState(""),[onlyPhotos,setOnlyPhotos]=useState(false),[brand,setBrand]=useState(""),[page,setPage]=useState(0),[busy,setBusy]=useState(true),[error,setError]=useState("")
+ const [articles,setArticles]=useState([]),[photoCodes,setPhotoCodes]=useState([]),[query,setQuery]=useState(""),[onlyPhotos,setOnlyPhotos]=useState(false),[brand,setBrand]=useState(""),[personalGroup,setPersonalGroup]=useState(""),[page,setPage]=useState(0),[busy,setBusy]=useState(true),[error,setError]=useState("")
  useEffect(()=>{
   let active=true;setBusy(true);setError("")
   Promise.all([photoGet("@220V_ARTICLES"),photoGet("@220V_PHOTO_CODES")]).then(([a,p])=>{if(active){setArticles(asArray(a));setPhotoCodes(Array.isArray(p)?p:[])}}).catch(e=>{if(active)setError(e.message)}).finally(()=>{if(active)setBusy(false)})
@@ -408,10 +408,12 @@ function RicercaCompleta({selected:rawSelected,getKey,onToggle,onQuantity,existi
  },[rev])
  const hasPhoto=useMemo(()=>new Set(photoCodes),[photoCodes])
  const brands=useMemo(()=>[...new Set(articles.map(r=>r.brand).filter(Boolean))].sort(sort),[articles])
+ const personalGroups=useMemo(()=>[...new Set(articles.filter(r=>!brand||r.brand===brand).map(r=>r.personalGroup).filter(Boolean))].sort(sort),[articles,brand])
  const results=useMemo(()=>{
   const q=upper(query)
-  return articles.filter(r=>(!brand||r.brand===brand)&&(!onlyPhotos||hasPhoto.has(upper(r.code)))&&q.split(/\s+/).every(w=>upper([r.code,r.description,r.brand,r.group,r.series].join(" ")).includes(w))).sort((a,b)=>Number(upper(b.code)===q)-Number(upper(a.code)===q))
- },[articles,query,brand,onlyPhotos,hasPhoto])
+  const rank=r=>!q?0:upper(r.personalCode)===q?4:upper(r.code)===q?3:upper(r.personalCode).startsWith(q)?2:0
+  return articles.filter(r=>(!brand||r.brand===brand)&&(!personalGroup||r.personalGroup===personalGroup)&&(!onlyPhotos||hasPhoto.has(upper(r.code)))&&q.split(/\s+/).every(w=>upper([r.personalCode,r.personalGroup,r.code,r.description,r.brand,r.group,r.series].join(" ")).includes(w))).sort((a,b)=>rank(b)-rank(a))
+ },[articles,query,brand,personalGroup,onlyPhotos,hasPhoto])
  const totalPages=Math.max(1,Math.ceil(results.length/50)),cur=Math.min(page,totalPages-1)
  const row=r=>({codice:r.code,descrizione:r.description})
  const source="archivio_completo"
@@ -421,16 +423,17 @@ function RicercaCompleta({selected:rawSelected,getKey,onToggle,onQuantity,existi
  return <section style={{padding:12,border:"1px solid #cbd5e1",borderRadius:12,marginTop:10,background:"#f8fafc",color:"#173653"}}>
   <div style={{fontWeight:800,fontSize:18}}>Tutti i materiali</div>
   {busy?<p>Caricamento archivio…</p>:error?<p role="alert">Archivio locale non leggibile: {error}</p>:!articles.length?<p role="status">Nessun archivio completo importato. Carica sopra il file materiali + foto 220V. Il solo pacchetto foto non contiene le descrizioni.</p>:<>
-   <p style={{margin:"6px 0",fontSize:13}}>{articles.length.toLocaleString("it-IT")} materiali disponibili · {articles.filter(r=>hasPhoto.has(upper(r.code))).length} con foto</p>
-   <input type="search" aria-label="Cerca tutti i materiali" style={{...field,fontSize:16}} value={query} onChange={e=>{setQuery(e.target.value);setPage(0)}} placeholder="Cerca codice Sonepar, descrizione, marca…" onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();if(results.length===1)add(results[0])}}}/>
+   <p style={{margin:"6px 0",fontSize:13}}>{articles.length.toLocaleString("it-IT")} materiali disponibili · {articles.filter(r=>hasPhoto.has(upper(r.code))).length} con foto · {articles.filter(r=>r.personalCode).length} con codice personale</p>
+   <input type="search" aria-label="Cerca tutti i materiali" style={{...field,fontSize:16}} value={query} onChange={e=>{setQuery(e.target.value);setPage(0)}} placeholder="Cerca codice personale, Sonepar, descrizione…" onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();if(results.length===1)add(results[0])}}}/>
    <div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap",margin:"8px 0"}}>
-    <select aria-label="Filtra marca" style={{...field,width:"auto",maxWidth:"100%"}} value={brand} onChange={e=>{setBrand(e.target.value);setPage(0)}}><option value="">Tutte le marche</option>{brands.map(b=><option key={b} value={b}>{b}</option>)}</select>
+    <select aria-label="Filtra marca" style={{...field,width:"auto",maxWidth:"100%"}} value={brand} onChange={e=>{setBrand(e.target.value);setPersonalGroup("");setPage(0)}}><option value="">Tutte le marche</option>{brands.map(b=><option key={b} value={b}>{b}</option>)}</select>
+    <select aria-label="Sottocarrello personale" style={{...field,width:"auto",maxWidth:"100%"}} value={personalGroup} onChange={e=>{setPersonalGroup(e.target.value);setPage(0)}}><option value="">Tutti i sottocarrelli personali</option>{personalGroups.map(g=><option key={g} value={g}>{g}</option>)}</select>
     <label style={{fontSize:13}}><input type="checkbox" checked={onlyPhotos} onChange={e=>{setOnlyPhotos(e.target.checked);setPage(0)}}/> Solo materiali con foto</label>
    </div>
    <small>{results.length} risultati · pagina {cur+1}/{totalPages}</small>
    <div style={{display:"grid",gap:6,maxHeight:500,overflowY:"auto",marginTop:6}}>
     {results.slice(cur*50,cur*50+50).map(r=>{const sel=find(r),u=used(r);return <div key={r.id} style={{display:"flex",alignItems:"center",gap:8,border:"1px solid #cbd5e1",borderRadius:9,padding:10,background:u?"#dcfce7":sel?"#dbeafe":"white"}}>
-     <PhotoThumb code={r.code}/><div style={{flex:1,minWidth:0,overflowWrap:"anywhere"}}><b>{r.description}</b><small style={{display:"block",color:"#64748b"}}>{r.code||"Senza codice"} · {r.brand} · {r.series||r.group}</small>{u&&<small>✓ Già nell'intervento</small>}</div>
+     <PhotoThumb code={r.code}/><div style={{flex:1,minWidth:0,overflowWrap:"anywhere"}}>{r.personalCode&&<div style={{fontWeight:800,color:"#1976d2",fontSize:15}}>{r.personalCode}</div>}<b>{r.description}</b><small style={{display:"block",color:"#64748b"}}>{r.code||"Senza codice"} · {r.brand} · {r.personalGroup||r.series||r.group}</small>{u&&<small>✓ Già nell'intervento</small>}</div>
      {!u&&<div style={{display:"flex",gap:4,alignItems:"center"}}>{sel&&<><button type="button" aria-label="Riduci quantità" style={button} onClick={()=>onQuantity(sel.key,Math.max(1,(Number(sel.quantita)||1)-1))}>−</button><input type="number" aria-label="Quantità" min="1" value={sel.quantita} style={{width:48,padding:7}} onChange={e=>onQuantity(sel.key,e.target.value)}/></>}<button type="button" aria-label="Aggiungi articolo" style={{...button,background:"#1976d2",color:"white",fontWeight:800}} onClick={()=>add(r)}>+</button></div>}
     </div>})}
    </div>

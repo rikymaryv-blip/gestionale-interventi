@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react"
 import { supabase } from "../supabaseClient"
 import dayjs from "dayjs"
-import CarrelliRapidi from "./CarrelliRapidi"
+import CarrelliRapidi, { MaterialiErrorBoundary } from "./CarrelliRapidi"
 import { useNavigate, useSearchParams } from "react-router-dom"
+
+function MaterialiRender({render}) { return render() }
 
 export default function InterventiPage() {
   const navigate = useNavigate()
@@ -3119,6 +3121,8 @@ export default function InterventiPage() {
             <button type="button" style={{...materialeSceltaButton,background:"#1976d2",color:"white",width:"100%",margin:"8px 0"}} onClick={apriCarrelliRapidi}>🛒 Carrelli rapidi · Marca e tipologia</button>
 
             {showPreferitiMat && (
+              <MaterialiErrorBoundary key={preferitiTipo} onFallback={()=>{setShowPreferitiMat(false);setPreferitiTipo("bolle")}}>
+                <MaterialiRender render={()=>(
               <div style={preferitiMaterialiBox}>
                 <div style={preferitiMaterialiHeader}>
                   <div>
@@ -3761,6 +3765,8 @@ export default function InterventiPage() {
                   </>
                 )}
               </div>
+                )}/>
+              </MaterialiErrorBoundary>
             )}
 
             {showAltroMat && (

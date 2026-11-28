@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import { supabase } from "../supabaseClient"
+import CarrelliAutomatici from "./CarrelliAutomatici"
 
 const SOURCE="220v-archivio"
 const send=(kind,extra={})=>window.postMessage({source:SOURCE,kind,...extra},window.location.origin)
@@ -42,6 +43,7 @@ export default function ArchivioMaterialiPage(){
  function search(r){if(!r.code){setMsg("Articolo senza codice commerciale.");return}if(!connected){navigator.clipboard?.writeText(r.code).then(()=>setMsg("Codice copiato. Incollalo nella ricerca Sonepar."),()=>setMsg("Copia manualmente il codice "+r.code));return}send("search",{code:r.code})}
  return <main style={{color:"#173653",paddingBottom:30}}><header style={{background:"#142e48",color:"white",padding:18,borderRadius:12}}><h2 style={{margin:0}}>220V · Archivio materiali</h2><p style={{margin:"6px 0 0"}}>{all.length.toLocaleString("it-IT")} articoli · {connected?"Estensione Sonepar collegata":"Estensione Sonepar non collegata"}</p></header>
  <section style={{margin:"12px 0",padding:12,border:"1px solid #cbd5e1",borderRadius:10}}><b>Secondo monitor · Sonepar</b><div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:8}}>{connected?<><select style={{...field,width:"auto",maxWidth:"100%"}} value={tab} onChange={e=>{setTab(e.target.value);if(e.target.value)send("select",{id:Number(e.target.value)})}}><option value="">Seleziona finestra Sonepar</option>{tabs.map(t=><option key={t.id} value={t.id}>{t.title}</option>)}</select><button style={btn} onClick={()=>send("tabs")}>Aggiorna finestre</button><button style={btn} onClick={()=>send("setup")}>Apri Sonepar</button></>:<a href="https://www.sonepar.it/catalog/it-it" target="sonepar220v" rel="noreferrer">Apri Sonepar</a>}</div><p style={{fontSize:13,marginBottom:0}}>{connected?"Sposta Sonepar sul secondo monitor. Il giallo indica ricerca inviata/visionato, il verde un'aggiunta confermata o segnata manualmente. Non è un inventario del carrello in tempo reale.":"Installa l'estensione 3.0 per importare la classificazione completa e inviare i codici direttamente a Sonepar. Senza estensione puoi copiare i codici."}</p>{msg&&<p role="status">{msg}</p>}</section>
+ <CarrelliAutomatici archiveRows={local} connected={connected}/>
  {loading&&<p>Caricamento materiali dal database…</p>}{errors.length>0&&<p role="alert">Alcune fonti non sono disponibili: {errors.join("; ")}</p>}
  <div style={{display:"flex",gap:8,margin:"10px 0"}}>{[["marca","Per marca"],["tipo","Per tipologia"]].map(([v,l])=><button key={v} style={{...btn,background:mode===v?"#1976d2":"white",color:mode===v?"white":"#173653"}} onClick={()=>{setMode(v);setBrand("");setType("");setFamily("");setPage(0)}}>{l}</button>)}</div>
  <input style={field} value={q} placeholder="Cerca codice o descrizione…" onChange={e=>{setQ(e.target.value);setPage(0)}}/>

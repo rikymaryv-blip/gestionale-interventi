@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { supabase } from "../supabaseClient"
 import dayjs from "dayjs"
+import CarrelliRapidi from "./CarrelliRapidi"
 import { useNavigate, useSearchParams } from "react-router-dom"
 
 export default function InterventiPage() {
@@ -1551,7 +1552,6 @@ export default function InterventiPage() {
   function cambiaTipoPreferiti(tipo) {
     setPreferitiTipo(tipo)
     setSearchMat("")
-    setMaterialiSelezionati([])
     setPreferiti([])
 
     if (tipo === "descrizione" || tipo === "cerca") {
@@ -1634,11 +1634,6 @@ export default function InterventiPage() {
   async function inserisciMaterialiSelezionati() {
     if (inserendoMateriali) return
 
-    if (!editingId) {
-      alert("Prima salva l'intervento.")
-      return
-    }
-
     if (!materialiSelezionati.length) {
       alert("Seleziona almeno un materiale.")
       return
@@ -1656,6 +1651,24 @@ export default function InterventiPage() {
     const quantitaNonValide = scelti.filter((m) => !(Number(m.quantita) > 0))
     if (quantitaNonValide.length > 0) {
       alert("Inserisci una quantità maggiore di 0 per tutti i materiali selezionati.")
+      return
+    }
+
+    if (!editingId) {
+      setForm(prev => {
+        const materiali = [...prev.materiali]
+        for (const m of scelti) {
+          const c = String(m.codice || "").trim().toLowerCase()
+          const d = String(m.descrizione || "").trim().toLowerCase()
+          if (!materiali.some(x => c ? String(x.codice || "").trim().toLowerCase() === c : !x.codice && String(x.descrizione || "").trim().toLowerCase() === d)) {
+            materiali.push({codice:m.codice,descrizione:m.descrizione,quantita:Number(m.quantita)})
+          }
+        }
+        return {...prev,materiali}
+      })
+      setMaterialiSelezionati([])
+      setShowPreferitiMat(false)
+      setTimeout(() => ultimoMaterialeRef.current?.scrollIntoView({behavior:"smooth",block:"center"}),100)
       return
     }
 
@@ -2368,6 +2381,7 @@ export default function InterventiPage() {
     })
     setShowAltroMat(false)
     setShowPreferitiMat(false)
+    setMaterialiSelezionati([])
     setInterventoAppenaSalvato(false)
 
     if (dataDaUrl) {
@@ -2387,6 +2401,8 @@ export default function InterventiPage() {
     if (!i?.id) return
 
     setEditingId(i.id)
+    setShowPreferitiMat(false)
+    setMaterialiSelezionati([])
 
     const { data: ops, error: opsError } = await supabase
       .from("ore_operatori")
@@ -2533,6 +2549,14 @@ export default function InterventiPage() {
     }
 
     navigate(`/carrelli?intervento_id=${editingId}`)
+  }
+
+  function apriCarrelliRapidi() {
+    setShowAltroMat(false)
+    setShowPreferitiMat(true)
+    setPreferitiTipo("automatici")
+    setSearchMat("")
+    setTimeout(() => materialiSectionRef.current?.scrollIntoView({behavior:"smooth",block:"start"}),80)
   }
 
   function vaiAPreferiti() {
@@ -3092,13 +3116,15 @@ export default function InterventiPage() {
               </div>
             )}
 
+            <button type="button" style={{...materialeSceltaButton,background:"#1976d2",color:"white",width:"100%",margin:"8px 0"}} onClick={apriCarrelliRapidi}>🛒 Carrelli rapidi · Marca e tipologia</button>
+
             {showPreferitiMat && (
               <div style={preferitiMaterialiBox}>
                 <div style={preferitiMaterialiHeader}>
                   <div>
                     <b>📦 Inserisci materiali</b>
                     <div style={preferitiMaterialiSub}>
-                      Bolle resta separato. In Cerca materiali trovi insieme Preferiti e Carrelli.
+                      Scegli una marca e un carrello, oppure usa la ricerca esistente.
                     </div>
                   </div>
                   <button
@@ -3111,6 +3137,7 @@ export default function InterventiPage() {
                 </div>
 
                 <div style={preferitiTipoGrid}>
+                  <button type="button" onClick={apriCarrelliRapidi} style={preferitiTipo === "automatici" ? preferitiTipoButtonAttivo : preferitiTipoButton}>🛒 Carrelli rapidi</button>
                   <button
                     type="button"
                     onClick={() => cambiaTipoPreferiti("bolle")}
@@ -3195,6 +3222,8 @@ export default function InterventiPage() {
                     </button>
                   </div>
                 )}
+
+                {preferitiTipo === "automatici" && <CarrelliRapidi selected={materialiSelezionati} getKey={chiaveMaterialeScelto} onToggle={toggleMaterialeSelezionato} onQuantity={cambiaQuantitaSelezionato} existing={form.materiali}/>}
 
                 {preferitiTipo === "bolle" && (
                   <>

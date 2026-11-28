@@ -398,6 +398,71 @@ function PhotoImporter({onImported}){
 }
 
 
+
+function CarrelliDaExcel({articles}){
+ const [busy,setBusy]=useState(false),[message,setMessage]=useState(""),[expanded,setExpanded]=useState(false)
+ const guard=useRef(false)
+ const groups=useMemo(()=>{
+  const map=new Map()
+  for(const r of articles){
+   const name=clean(r.personalGroup),code=clean(r.code)
+   if(!name||!code)continue
+   const g=map.get(name)||new Map()
+   g.set(upper(code),r);map.set(name,g)
+  }
+  return [...map.entries()].map(([name,rows])=>({name,rows:[...rows.values()]})).sort((a,b)=>sort(a.name,b.name))
+ },[articles])
+ async function checked(p){const {data,error}=await p;if(error)throw Error(error.message);return data||[]}
+ async function create(){
+  if(guard.current||!groups.length)return
+  if(!window.confirm("Creare o completare "+groups.length+" carrelli con i nomi della colonna G? Non verranno eliminati materiali o carrelli. Quantità 1; prezzi mancanti da verificare."))return
+  guard.current=true;setBusy(true)
+  let made=0,added=0,skipped=0,zero=0;const conflicts=[]
+  async function run(){
+   const carts=await all(()=>supabase.from("bolle_acquisto").select("id,nome,nome_carrello").eq("tipo","carrello").order("id"))
+   const codes=[...new Set(groups.flatMap(g=>g.rows.map(r=>r.code)))]
+   const prices=new Map()
+   for(let i=0;i<codes.length;i+=60){
+    const part=await all(()=>supabase.from("articoli_preferiti").select("id,codice,prezzo").in("codice",codes.slice(i,i+60)).order("id"))
+    for(const p of part){const price=Number(p.prezzo);if(Number.isFinite(price)&&price>0)prices.set(upper(p.codice),price)}
+   }
+   for(const g of groups){
+    setMessage("Carrello: "+g.name)
+    const matches=carts.filter(c=>upper(c.nome_carrello||c.nome)===upper(g.name))
+    if(matches.length>1){conflicts.push(g.name);continue}
+    let id=matches[0]?.id
+    if(id==null){
+     const rows=await checked(supabase.from("bolle_acquisto").insert({nome:g.name,nome_carrello:g.name,data:new Date().toISOString(),tipo:"carrello",usata:false,descrizione_ricerca:"220V_IMPORT_EXCEL | "+g.name}).select("id,nome,nome_carrello"))
+     if(rows.length!==1)throw Error("Creazione non confermata: "+g.name)
+     id=rows[0].id;carts.push(rows[0]);made++
+    }
+    const current=await all(()=>supabase.from("bolle_righe").select("id,codice,ordine").eq("bolla_id",id).order("id"))
+    const seen=new Set(current.map(r=>upper(r.codice)))
+    let order=current.reduce((m,r)=>Math.max(m,Number(r.ordine)||0),0)
+    const insert=[]
+    for(const r of g.rows){
+     const key=upper(r.code);if(seen.has(key)){skipped++;continue}
+     seen.add(key);const price=prices.get(key)||0;if(!price)zero++
+     insert.push({bolla_id:id,ordine:++order,codice:r.code,descrizione:r.description,quantita:1,prezzo:price,totale:price})
+    }
+    if(insert.length){await checked(supabase.from("bolle_righe").insert(insert));added+=insert.length}
+   }
+   setMessage("Completato: "+made+" nuovi carrelli, "+added+" materiali aggiunti, "+skipped+" già presenti, "+zero+" prezzi da verificare."+(conflicts.length?" Nomi ambigui non modificati: "+conflicts.join(", "):""))
+  }
+  try{
+   if(navigator.locks)await navigator.locks.request("220v-carrelli-excel",{ifAvailable:true},lock=>{if(!lock)throw Error("Importazione già in corso.");return run()})
+   else await run()
+  }catch(e){setMessage("Importazione interrotta: "+e.message+". Già salvati: "+made+" carrelli e "+added+" materiali. Puoi riprovare senza reinserire i codici esistenti.")}
+  finally{guard.current=false;setBusy(false)}
+ }
+ if(!groups.length)return null
+ return <div style={{border:"1px solid #b9c9dd",borderRadius:9,padding:10,margin:"10px 0",background:"white"}}>
+  <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}}><b>{groups.length} carrelli Excel · {groups.reduce((n,g)=>n+g.rows.length,0)} materiali</b><button type="button" style={button} onClick={()=>setExpanded(v=>!v)}>{expanded?"Nascondi":"Vedi carrelli"}</button><button type="button" disabled={busy} style={{...button,background:"#1976d2",color:"white",fontWeight:700}} onClick={create}>{busy?"Importazione in corso…":"Crea / completa carrelli nel gestionale"}</button></div>
+  {expanded&&<div style={{maxHeight:220,overflowY:"auto",marginTop:8}}>{groups.map(g=><div key={g.name} style={{padding:5,borderBottom:"1px solid #e2e8f0"}}>{g.name} · {g.rows.length} articoli</div>)}</div>}
+  {message&&<p role="status">{message}</p>}
+ </div>
+}
+
 function RicercaCompleta({selected:rawSelected,getKey,onToggle,onQuantity,existing:rawExisting}){
  const selected=asArray(rawSelected),existing=asArray(rawExisting),rev=React.useContext(PhotoContext)
  const [articles,setArticles]=useState([]),[photoCodes,setPhotoCodes]=useState([]),[query,setQuery]=useState(""),[onlyPhotos,setOnlyPhotos]=useState(false),[brand,setBrand]=useState(""),[personalGroup,setPersonalGroup]=useState(""),[page,setPage]=useState(0),[busy,setBusy]=useState(true),[error,setError]=useState("")
@@ -422,6 +487,7 @@ function RicercaCompleta({selected:rawSelected,getKey,onToggle,onQuantity,existi
  function add(r){if(used(r))return;const s=find(r);if(s)onQuantity(s.key,(Number(s.quantita)||0)+1);else onToggle(row(r),source)}
  return <section style={{padding:12,border:"1px solid #cbd5e1",borderRadius:12,marginTop:10,background:"#f8fafc",color:"#173653"}}>
   <div style={{fontWeight:800,fontSize:18}}>Tutti i materiali</div>
+  <CarrelliDaExcel articles={articles}/>
   {busy?<p>Caricamento archivio…</p>:error?<p role="alert">Archivio locale non leggibile: {error}</p>:!articles.length?<p role="status">Nessun archivio completo importato. Carica sopra il file materiali + foto 220V. Il solo pacchetto foto non contiene le descrizioni.</p>:<>
    <p style={{margin:"6px 0",fontSize:13}}>{articles.length.toLocaleString("it-IT")} materiali disponibili · {articles.filter(r=>hasPhoto.has(upper(r.code))).length} con foto · {articles.filter(r=>r.personalCode).length} con codice personale</p>
    <input type="search" aria-label="Cerca tutti i materiali" style={{...field,fontSize:16}} value={query} onChange={e=>{setQuery(e.target.value);setPage(0)}} placeholder="Cerca codice personale, Sonepar, descrizione…" onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();if(results.length===1)add(results[0])}}}/>

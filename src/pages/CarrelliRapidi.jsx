@@ -167,7 +167,7 @@ function ArchivioRapido({selected:rawSelected,getKey,onToggle,onQuantity,existin
     {rowLoading?<p>Caricamento materiali…</p>:rowError?<div role="alert">{rowError} <button type="button" style={button} onClick={()=>setRetry(x=>x+1)}>Riprova</button></div>:<div style={{display:"grid",gap:6,marginTop:10,maxHeight:450,overflowY:"auto"}}>
      <small>{displayed.length} materiali · Premi + per selezionare</small>
      {displayed.map(r=>{const sel=selection(r),used=already(r);return <div key={r.id} style={{display:"flex",gap:8,alignItems:"center",padding:10,border:"1px solid #cbd5e1",borderRadius:9,background:used?"#dcfce7":sel?"#dbeafe":"#fff"}}>
-       <div style={{flex:1,minWidth:0,overflowWrap:"anywhere"}}><b>{r.descrizione||"Senza descrizione"}</b><small style={{display:"block",color:"#64748b"}}>{r.codice||"Senza codice"}</small>{used&&<small>✓ Già nell'intervento</small>}</div>
+       <PhotoThumb code={r.codice}/><div style={{flex:1,minWidth:0,overflowWrap:"anywhere"}}><b>{r.descrizione||"Senza descrizione"}</b><small style={{display:"block",color:"#64748b"}}>{r.codice||"Senza codice"}</small>{used&&<small>✓ Già nell'intervento</small>}</div>
        {!used&&<div style={{display:"flex",gap:6,alignItems:"center"}}>{sel&&<><button type="button" aria-label="Riduci quantità" style={button} onClick={()=>Number(sel.quantita)>1?onQuantity(sel.key,Number(sel.quantita)-1):onToggle(r,"carrello_"+cartId)}>−</button><input type="number" aria-label="Quantità" min="1" step="any" value={sel.quantita} style={{width:56,padding:7}} onChange={e=>onQuantity(sel.key,e.target.value)}/></>}<button type="button" aria-label="Aggiungi materiale" style={{...button,background:"#1976d2",color:"#fff",fontWeight:800}} onClick={()=>sel?onQuantity(sel.key,(Number(sel.quantita)||0)+1):onToggle(r,"carrello_"+cartId)}>+</button></div>}
      </div>})}
      {!displayed.length&&<p>Nessun materiale trovato.</p>}
@@ -298,7 +298,7 @@ function CatalogoGuidato({selected:rawSelected,getKey,onToggle,onQuantity,existi
    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",margin:"8px 0",gap:8}}><b>{gruppo||serie} · {matching.length} articoli</b><button type="button" style={button} onClick={()=>{setGruppo("");setQuery("")}}>Cambia sottocarrello</button></div>
    <div style={{display:"grid",gap:6,maxHeight:440,overflowY:"auto"}}>
     {matching.map(r=>{const sel=selection(r),used=already(r);return <div key={r.code} style={{padding:10,border:"1px solid #cbd5e1",borderRadius:9,background:used?"#dcfce7":sel?"#dbeafe":"white",display:"flex",alignItems:"center",gap:8}}>
-     <div style={{flex:1,minWidth:0,overflowWrap:"anywhere"}}><b>{r.description}</b><small style={{display:"block",color:"#64748b"}}>{r.brand} {r.code} · {r.source}{r.dbCode?" · "+r.dbCode:" · codice grossista da verificare"}</small>{r.brand==="Vimar"&&<a target="_blank" rel="noreferrer" href={"https://www.vimar.com/it/it/catalog/product/index/code/"+encodeURIComponent(r.code)} style={{fontSize:12,color:"#125aa1"}}>Scheda Vimar</a>}{used&&<small style={{display:"block"}}>✓ Già nell'intervento</small>}</div>
+     <PhotoThumb code={r.dbCode||(prefixByBrand[r.brand]||"")+r.code}/><div style={{flex:1,minWidth:0,overflowWrap:"anywhere"}}><b>{r.description}</b><small style={{display:"block",color:"#64748b"}}>{r.brand} {r.code} · {r.source}{r.dbCode?" · "+r.dbCode:" · codice grossista da verificare"}</small>{r.brand==="Vimar"&&<a target="_blank" rel="noreferrer" href={"https://www.vimar.com/it/it/catalog/product/index/code/"+encodeURIComponent(r.code)} style={{fontSize:12,color:"#125aa1"}}>Scheda Vimar</a>}{used&&<small style={{display:"block"}}>✓ Già nell'intervento</small>}</div>
      {!used&&<div style={{display:"flex",gap:4,alignItems:"center"}}>{sel&&<><button type="button" aria-label="Riduci quantità" style={button} onClick={()=>onQuantity(sel.key,Math.max(1,(Number(sel.quantita)||1)-1))}>−</button><input type="number" aria-label="Quantità" min="1" value={sel.quantita} style={{width:48,padding:7}} onChange={e=>onQuantity(sel.key,e.target.value)}/></>}<button type="button" disabled={loading} aria-label="Aggiungi articolo" style={{...button,background:"#1976d2",color:"white",fontWeight:800}} onClick={()=>add(r)}>+</button></div>}
     </div>})}
     {!matching.length&&<p>Nessun articolo corrispondente. Prova un'altra descrizione.</p>}
@@ -325,14 +325,83 @@ export class MaterialiErrorBoundary extends React.Component {
  }
 }
 
+
+const PhotoContext=React.createContext(0)
+let photoDatabase
+function openPhotos(){
+ if(!photoDatabase)photoDatabase=new Promise((resolve,reject)=>{
+  const req=indexedDB.open("220v-foto-materiali",1)
+  req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains("photos"))req.result.createObjectStore("photos")}
+  req.onsuccess=()=>resolve(req.result)
+  req.onerror=()=>reject(req.error)
+ }).catch(e=>{photoDatabase=null;throw e})
+ return photoDatabase
+}
+async function photoGet(code){
+ const db=await openPhotos()
+ return new Promise((resolve,reject)=>{
+  const req=db.transaction("photos","readonly").objectStore("photos").get(String(code||"").trim().toUpperCase())
+  req.onsuccess=()=>resolve(req.result||null);req.onerror=()=>reject(req.error)
+ })
+}
+function PhotoThumb({code}){
+ const rev=React.useContext(PhotoContext),[url,setUrl]=useState(""),[large,setLarge]=useState(false),[visible,setVisible]=useState(false)
+ const ref=useRef(null)
+ useEffect(()=>{
+  if(!ref.current)return
+  if(typeof IntersectionObserver==="undefined"){setVisible(true);return}
+  const obs=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){setVisible(true);obs.disconnect()}},{rootMargin:"150px"})
+  obs.observe(ref.current);return()=>obs.disconnect()
+ },[])
+ useEffect(()=>{
+  let active=true;setUrl("");setLarge(false)
+  if(visible&&code)photoGet(code).then(v=>{if(active)setUrl(v||"")}).catch(()=>{})
+  return()=>{active=false}
+ },[code,rev,visible])
+ return <div ref={ref} style={{width:60,flexShrink:0}}>
+  {url?<button type="button" aria-label={"Ingrandisci foto "+code} onClick={()=>setLarge(true)} style={{border:"1px solid #dbe3ec",borderRadius:8,padding:2,background:"white",cursor:"zoom-in",width:60,height:60}}><img src={url} alt={"Foto "+code} style={{width:"100%",height:"100%",objectFit:"contain"}}/></button>:<div style={{fontSize:10,color:"#64748b",textAlign:"center",padding:"12px 0"}}>Foto non disponibile</div>}
+  {large&&url&&<div role="dialog" aria-modal="true" aria-label={"Foto "+code} onClick={()=>setLarge(false)} onKeyDown={e=>{if(e.key==="Escape")setLarge(false)}} style={{position:"fixed",inset:0,zIndex:99999,background:"#0009",display:"grid",placeItems:"center",padding:16}}><div onClick={e=>e.stopPropagation()} style={{background:"white",borderRadius:12,padding:16,maxWidth:"min(90vw,540px)",textAlign:"center",color:"#173653"}}><div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12}}><b>{code}</b><button type="button" autoFocus style={button} onClick={()=>setLarge(false)}>Chiudi ×</button></div><img src={url} alt={"Foto "+code} style={{maxWidth:"100%",maxHeight:"70vh",width:400,objectFit:"contain",marginTop:10}}/></div></div>}
+ </div>
+}
+function PhotoImporter({onImported}){
+ const [msg,setMsg]=useState(""),[busy,setBusy]=useState(false)
+ async function load(e){
+  const file=e.target.files?.[0];e.target.value="";if(!file)return
+  setBusy(true);setMsg("")
+  try{
+   if(file.size>250*1024*1024)throw Error("File troppo grande: dividi il pacchetto.")
+   const data=JSON.parse(await file.text())
+   if(data.format!=="220v-foto-v1"||!Array.isArray(data.photos)||!data.photos.length)throw Error("Formato del pacchetto non riconosciuto.")
+   const entries=data.photos.map(r=>{
+    const code=String(r.code||"").trim().toUpperCase(),image=r.image
+    if(!code||code.length>120||typeof image!=="string"||!/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(image))throw Error("Foto o codice non valido.")
+    return [code,image]
+   })
+   const db=await openPhotos()
+   await new Promise((resolve,reject)=>{
+    const tx=db.transaction("photos","readwrite"),store=tx.objectStore("photos")
+    tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error("Importazione annullata"))
+    for(const [code,image] of entries)store.put(image,code)
+   })
+   setMsg(entries.length+" foto importate. Cerca il materiale per vederle.");onImported()
+  }catch(e){setMsg("Importazione non riuscita: "+e.message)}finally{setBusy(false)}
+ }
+ return <div style={{padding:10,border:"1px solid #cbd5e1",borderRadius:9,margin:"10px 0",background:"#f8fafc",color:"#173653"}}>
+  <label style={{fontSize:13,fontWeight:700}}>Foto materiali <input type="file" accept=".json,application/json" disabled={busy} onChange={load} style={{display:"block",marginTop:5,maxWidth:"100%"}}/></label>
+  <small>Carica il pacchetto foto 220V (.json). Le immagini restano in questo browser e non vengono pubblicate.</small>
+  {busy&&<div role="status">Importazione…</div>}{msg&&<div role="status" style={{marginTop:5,fontWeight:600}}>{msg}</div>}
+ </div>
+}
+
 export default function CarrelliRapidi(props){
- const [mode,setMode]=useState("catalogo")
- return <div style={{marginTop:10}}>
+ const [mode,setMode]=useState("catalogo"),[photoRevision,setPhotoRevision]=useState(0)
+ return <PhotoContext.Provider value={photoRevision}><div style={{marginTop:10}}>
+  <PhotoImporter onImported={()=>setPhotoRevision(n=>n+1)}/>
   <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
    {[["catalogo","Cataloghi produttori"],["archivio","Archivio e carrelli esistenti"]].map(([key,label])=><button key={key} type="button" style={{...button,flex:1,background:mode===key?"#173653":"white",color:mode===key?"white":"#173653",fontWeight:700,textAlign:"center"}} onClick={()=>setMode(key)}>{label}</button>)}
   </div>
   <MaterialiErrorBoundary key={mode} onFallback={()=>setMode(mode==="catalogo"?"archivio":"catalogo")}>
    {mode==="catalogo"?<CatalogoGuidato {...props}/>:<ArchivioRapido {...props}/>}
   </MaterialiErrorBoundary>
- </div>
+ </div></PhotoContext.Provider>
 }

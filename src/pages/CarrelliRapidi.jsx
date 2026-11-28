@@ -1,10 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react"
+import React, { useEffect, useId, useMemo, useRef, useState } from "react"
 import { supabase } from "../supabaseClient"
 
 const prefix="AUTO 220V · "
 const clean=v=>String(v??"").trim()
 const norm=v=>clean(v).toLocaleLowerCase("it")
-const sort=(a,b)=>a.localeCompare(b,"it")
+const sort=(a,b)=>clean(a).localeCompare(clean(b),"it")
+const asArray=v=>Array.isArray(v)?v.filter(x=>x&&typeof x==="object"):[]
 const button={padding:"11px 12px",border:"1px solid #cbd5e1",borderRadius:9,background:"#fff",color:"#173653",cursor:"pointer",textAlign:"left"}
 const field={...button,width:"100%",boxSizing:"border-box",cursor:"text"}
 async function all(query){
@@ -12,7 +13,7 @@ async function all(query){
  for(let p=0;p<200;p++){
   const {data,error}=await query().range(p*500,p*500+499)
   if(error)throw Error(error.message)
-  rows.push(...(data||[]))
+  rows.push(...asArray(data))
   if(!data||data.length<500)return rows
  }
  throw Error("Limite di lettura raggiunto.")
@@ -28,8 +29,8 @@ function category(r){
 const matches=(value,query)=>norm(query).split(/\s+/).every(w=>norm(value).includes(w))
 function Combo({label,placeholder,items,value,onPick,disabled,inputRef,nextFocus}){
  const uid=useId(),[query,setQuery]=useState(""),[open,setOpen]=useState(false),[cursor,setCursor]=useState(0)
- const options=items.filter(x=>matches(x.label,query))
- const chosen=items.find(x=>x.value===value)
+ const options=asArray(items).filter(x=>matches(x.label,query))
+ const chosen=asArray(items).find(x=>x.value===value)
  function pick(x){if(!x)return;onPick(x.value);setQuery("");setOpen(false);setCursor(0);nextFocus?.()}
  return <div style={{minWidth:0,position:"relative"}} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget)){setOpen(false);setQuery("")}}}>
   <label htmlFor={uid} style={{display:"block",fontSize:13,fontWeight:700,marginBottom:5}}>{label}</label>
@@ -97,7 +98,8 @@ function civilSeries(brand,row){
  return OTHER
 }
 
-function ArchivioRapido({selected,getKey,onToggle,onQuantity,existing}){
+function ArchivioRapido({selected:rawSelected,getKey,onToggle,onQuantity,existing:rawExisting}){
+ const selected=asArray(rawSelected),existing=asArray(rawExisting)
  const [carts,setCarts]=useState([]),[rows,setRows]=useState([]),[brand,setBrand]=useState(""),[cartId,setCartId]=useState(""),[itemQ,setItemQ]=useState(""),[loading,setLoading]=useState(true),[rowLoading,setRowLoading]=useState(false),[error,setError]=useState(""),[rowError,setRowError]=useState(""),[retry,setRetry]=useState(0)
  const brandRef=useRef(null),typeRef=useRef(null),articleRef=useRef(null),seriesRef=useRef(null),focusArticle=useRef(false)
  const [series,setSeries]=useState(ALL),[seriesIndex,setSeriesIndex]=useState({brand:"",rows:[]}),[seriesLoading,setSeriesLoading]=useState(false),[seriesError,setSeriesError]=useState("")
@@ -229,7 +231,8 @@ function groupName(brand,serie,desc,code,original=""){
  return /CONTENITOR|SCATOLA|CALOTTA|PASSACAVO|ADATTATORE/.test(d)?"Accessori":"Altri materiali"
 }
 const official=[...catalogoPlana.map(r=>({brand:"Vimar",series:"Plana",code:r.code,description:r.description,group:groupName("Vimar","Plana",r.description,r.code,r.group),source:"Selezione Plana precedente"})),...[["Vimar","Linea","30000.G","Interruttore 1P 10AX allineato nero"],["Vimar","Linea","30000A.C","Interruttore 1P 10AX assiale canapa"],["Vimar","Linea","30020.B","Interruttore 1P 10AX basculante bianco"],["Vimar","Linea","30004.B","Deviatore 1P 10AX allineato bianco"],["Vimar","Linea","30004A.G","Deviatore 1P 10AX assiale nero"],["Vimar","Linea","30024.C","Deviatore 1P 10AX basculante canapa"],["Vimar","Linea","30004","Meccanismo deviatore 1P 10AX da completare con tasto"],["Vimar","Linea","30008A.2G","Pulsante 1P NO 10 A assiale 2 moduli nero"],["Vimar","Linea","31000A.LB","Tasto assiale simbolo luce bianco"],["Vimar","Linea","31000A.CB","Tasto assiale simbolo campanello bianco"],["Vimar","Arké","19004.B","Deviatore 1P 10AX basculante bianco"],["Vimar","Arké","19005.B","Deviatore 1P 16AX basculante bianco"],["Vimar","Arké","19104","Deviatore 1P 10AX assiale grigio"],["Vimar","Arké","19104.2.B","Deviatore 1P 10AX assiale 2 moduli bianco"],["Vimar","Eikon","20105.2.B","Deviatore 1P 16AX assiale 2 moduli bianco"],["Vimar","Idea","16004.B","Deviatore 1P 10AX bianco"],["Vimar","Idea","16005","Deviatore 1P 16AX grigio"],["BTicino","Livinglight","N4053N","Deviatore 1P 10AX assiale bianco"],["BTicino","Living Now","K4003","Deviatore 1P 10AX Full Touch"],["BTicino","Living Now","K4003TL","Deviatore touchless a sfioramento"],["BTicino","Living Now","K4003C","Deviatore connesso"],["BTicino","MatixGO","JW4001","Interruttore basculante 1P 10AX bianco"],["BTicino","MatixGO","JW4003","Deviatore basculante 1P 10AX bianco"],["BTicino","MatixGO","JW4004","Invertitore basculante 1P 10AX bianco"],["BTicino","MatixGO","JW4005","Pulsante basculante NO 10 A bianco"],["BTicino","MatixGO","JG4051","Interruttore assiale 1P 10AX grigio"],["BTicino","MatixGO","JG4053","Deviatore assiale 1P 10AX grigio"],["BTicino","MatixGO","JG4054","Invertitore assiale 1P 10AX grigio"],["BTicino","MatixGO","JG4055","Pulsante assiale NO 10 A grigio"],["Gewiss","ChoruSmart","GW10677","Modulo 1 comando assiale ausiliario 1 modulo"],["Gewiss","ChoruSmart","GW10678","Modulo 1 comando assiale ausiliario 2 moduli"],["Gewiss","ChoruSmart","GW10679","Modulo 2 comandi assiali ausiliari 1 modulo"],["Gewiss","ChoruSmart","GW10680","Modulo 2 comandi assiali ausiliari 2 moduli"],["AVE","Domus","441002","Deviatore tradizionale 1P 16AX"],["AVE","Domus","441001","Interruttore tradizionale 1P 16AX"]].map(([brand,series,code,description])=>({brand,series,code,description,group:groupName(brand,series,description,code),source:"Catalogo produttore"}))]
-function CatalogoGuidato({selected,getKey,onToggle,onQuantity,existing}){
+function CatalogoGuidato({selected:rawSelected,getKey,onToggle,onQuantity,existing:rawExisting}){
+ const selected=asArray(rawSelected),existing=asArray(rawExisting)
  const [marca,setMarca]=useState(""),[serie,setSerie]=useState(""),[gruppo,setGruppo]=useState(""),[query,setQuery]=useState("")
  const [db,setDb]=useState({brand:"",rows:[]}),[loading,setLoading]=useState(false),[error,setError]=useState(""),[retry,setRetry]=useState(0)
  const marcaRef=useRef(null),serieRef=useRef(null),gruppoRef=useRef(null),articoloRef=useRef(null)
@@ -252,24 +255,24 @@ function CatalogoGuidato({selected,getKey,onToggle,onQuantity,existing}){
  },[marca,retry])
  const items=useMemo(()=>{
   const list=new Map(),prefix=prefixByBrand[marca]||""
-  const stock=db.brand===marca?db.rows:[]
+  const stock=db.brand===marca?asArray(db.rows):[]
   const index=new Map(stock.map(r=>[upper(r.codice).slice(prefix.length),r]))
   for(const r of official.filter(r=>r.brand===marca)){
    const existing=index.get(upper(r.code))
-   list.set(upper(r.code),{...r,dbCode:existing?.codice||"",dbDescription:existing?.descrizione||""})
+   list.set(upper(r.code),{...r,dbCode:clean(existing?.codice),dbDescription:clean(existing?.descrizione)})
   }
   for(const r of stock){
    const code=upper(r.codice).slice(prefix.length);if(!code||list.has(code))continue
    const series=seriesName(marca,r)
-   list.set(code,{brand:marca,series,code,description:r.descrizione,dbCode:r.codice,dbDescription:r.descrizione,group:groupName(marca,series,r.descrizione,code),source:"Archivio 220V"})
+   list.set(code,{brand:marca,series,code,description:clean(r.descrizione),dbCode:clean(r.codice),dbDescription:clean(r.descrizione),group:groupName(marca,series,r.descrizione,code),source:"Archivio 220V"})
   }
   return [...list.values()].sort((a,b)=>sort(a.description,b.description))
  },[marca,db])
- const seriesList=[...new Set([...(seriesByBrand[marca]||[]),...items.map(r=>r.series)])]
+ const seriesList=[...new Set([...(seriesByBrand[marca]||[]),...items.map(r=>clean(r.series)).filter(Boolean)])]
  const inSeries=items.filter(r=>r.series===serie)
  const groups=[...new Set(inSeries.map(r=>r.group))].sort((a,b)=>groupOrder.indexOf(a)-groupOrder.indexOf(b))
  const matching=inSeries.filter(r=>(!gruppo||r.group===gruppo)&&matches(r.code+" "+r.description+" "+r.group,query))
- const row=r=>({codice:r.dbCode||r.code,descrizione:r.dbDescription||r.series.toUpperCase()+" – "+r.description})
+ const row=r=>({codice:clean(r.dbCode||r.code),descrizione:clean(r.dbDescription)||clean(r.series).toUpperCase()+" – "+clean(r.description)})
  const source=r=>"catalogo_"+r.brand+"_"+r.code
  const selection=r=>selected.find(m=>m.key===getKey(row(r),source(r)))||selected.find(m=>[norm(r.code),norm(prefixByBrand[r.brand]+r.code)].includes(norm(m.codice)))
  const already=r=>existing.some(m=>[norm(r.code),norm(prefixByBrand[r.brand]+r.code)].includes(norm(m.codice)))
@@ -303,13 +306,33 @@ function CatalogoGuidato({selected,getKey,onToggle,onQuantity,existing}){
   </>}
  </section>
 }
+
+export class MaterialiErrorBoundary extends React.Component {
+ constructor(props){super(props);this.state={error:null}}
+ static getDerivedStateFromError(error){return {error}}
+ componentDidCatch(error){console.error("220V: ricerca materiali",error)}
+ render(){
+  if(!this.state.error)return this.props.children
+  return <div role="alert" style={{padding:14,margin:"10px 0",border:"1px solid #e8b5a5",borderRadius:10,background:"#fff7ed",color:"#7c2d12"}}>
+   <b>Non è stato possibile visualizzare questa lista.</b>
+   <div style={{fontSize:13,margin:"8px 0"}}>L'intervento non è stato chiuso. I dati già inseriti rimangono nel modulo.</div>
+   <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+    <button type="button" style={button} onClick={()=>this.setState({error:null})}>Riprova</button>
+    {this.props.onFallback&&<button type="button" style={button} onClick={()=>{this.setState({error:null});this.props.onFallback()}}>Torna alla ricerca materiali</button>}
+   </div>
+   <details style={{marginTop:8,fontSize:12}}><summary>Dettaglio tecnico</summary>{String(this.state.error?.message||"Errore di visualizzazione")}</details>
+  </div>
+ }
+}
+
 export default function CarrelliRapidi(props){
  const [mode,setMode]=useState("catalogo")
  return <div style={{marginTop:10}}>
   <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
    {[["catalogo","Cataloghi produttori"],["archivio","Archivio e carrelli esistenti"]].map(([key,label])=><button key={key} type="button" style={{...button,flex:1,background:mode===key?"#173653":"white",color:mode===key?"white":"#173653",fontWeight:700,textAlign:"center"}} onClick={()=>setMode(key)}>{label}</button>)}
   </div>
-  <div hidden={mode!=="catalogo"}><CatalogoGuidato {...props}/></div>
-  {mode==="archivio"&&<ArchivioRapido {...props}/>}
+  <MaterialiErrorBoundary key={mode} onFallback={()=>setMode(mode==="catalogo"?"archivio":"catalogo")}>
+   {mode==="catalogo"?<CatalogoGuidato {...props}/>:<ArchivioRapido {...props}/>}
+  </MaterialiErrorBoundary>
  </div>
 }

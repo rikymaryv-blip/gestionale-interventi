@@ -47,9 +47,61 @@ function Combo({label,placeholder,items,value,onPick,disabled,inputRef,nextFocus
  </div>
 }
 
+
+const civilBrands=new Set(["vimar","bticino","gewiss","ave"])
+const OTHER="Altri / serie da verificare", ALL="Tutte le serie"
+function civilSeries(brand,row){
+ const b=norm(brand),d=String(row.descrizione||"").toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"")
+ const c=String(row.codice||"").toUpperCase().trim()
+ if(b==="vimar"){
+  const n=c.replace(/^VIW/,"")
+  if(/EIKON\s*[/,+-]\s*ARKE|ARKE\s*[/,+-]\s*PLANA/.test(d))return "Accessori comuni"
+  if(/PLANA\s*UP/.test(d))return "Plana Up"
+  if(/ARKE\s*FIT/.test(d))return "Arké Fit"
+  if(/^30\d{3}/.test(n))return "Linea"
+  if(/^14\d{3}/.test(n))return "Plana"
+  if(/^19\d{3}/.test(n))return "Arké"
+  if(/^16\d{3}/.test(n))return "Idea"
+  if(/^(20|21|22)\d{3}/.test(n))return "Eikon"
+  if(/\bPLANA\b/.test(d))return "Plana"
+  if(/\bARKE\b/.test(d))return "Arké"
+  if(/\bEIKON\b/.test(d))return "Eikon"
+  if(/\bIDEA\b/.test(d))return "Idea"
+  if(/\b(?:SERIE|PLACCA|SUPPORTO)\s+LINEA\b|\bLED LINEA\b/.test(d))return "Linea"
+ }
+ if(b==="bticino"){
+  if(/\bMATIX\s*GO\b/.test(d))return "MatixGO"
+  if(/\bLIVING\s*NOW\b/.test(d))return "Living Now"
+  if(/\bLIVINGLIGHT\b|^LL\s*[-.]/.test(d))return "Livinglight"
+  if(/\bLIVING\s*INT\b/.test(d))return "Living International"
+  if(/\bLIGHT\s*TECH\b/.test(d))return "Light Tech"
+  if(/^LIGHT\s*[-.]/.test(d))return "Light"
+  if(/\bAXOLUTE\b/.test(d))return "Axolute"
+  if(/\bMATIX\b/.test(d))return "Matix"
+  if(/\bMAGIC\b/.test(d))return "Magic"
+  if(/\bIDROBOX\b/.test(d))return "Idrobox"
+  if(/^BTIJ[WBG]\d/.test(c))return "MatixGO"
+  if(/^BTIAM\d/.test(c))return "Matix"
+ }
+ if(b==="ave"){
+  if(/\bDOMUS\b/.test(d))return "Domus"
+  if(/\bBLANC\b/.test(d))return "Blanc"
+  if(/\bYOUNG\s*44\b/.test(d))return "Young 44"
+ }
+ if(b==="gewiss"){
+  if(/\bSYSTEM\b/.test(d))return "System"
+  if(/\bCHORUS\s*SMART\b/.test(d))return "Chorusmart"
+  if(/\bCHORUS\b/.test(d))return "Chorus"
+  if(/\bPLAYBUS\b/.test(d))return "Playbus"
+ }
+ return OTHER
+}
+
 export default function CarrelliRapidi({selected,getKey,onToggle,onQuantity,existing}){
  const [carts,setCarts]=useState([]),[rows,setRows]=useState([]),[brand,setBrand]=useState(""),[cartId,setCartId]=useState(""),[itemQ,setItemQ]=useState(""),[loading,setLoading]=useState(true),[rowLoading,setRowLoading]=useState(false),[error,setError]=useState(""),[rowError,setRowError]=useState(""),[retry,setRetry]=useState(0)
- const brandRef=useRef(null),typeRef=useRef(null),articleRef=useRef(null),focusArticle=useRef(false)
+ const brandRef=useRef(null),typeRef=useRef(null),articleRef=useRef(null),seriesRef=useRef(null),focusArticle=useRef(false)
+ const [series,setSeries]=useState(ALL),[seriesIndex,setSeriesIndex]=useState({brand:"",rows:[]}),[seriesLoading,setSeriesLoading]=useState(false),[seriesError,setSeriesError]=useState("")
+ const showSeries=civilBrands.has(norm(brand))
  useEffect(()=>{
   let active=true;setLoading(true);setError("")
   all(()=>supabase.from("bolle_acquisto").select("id,nome,nome_carrello").eq("tipo","carrello").order("id")).then(data=>{if(active)setCarts(data.map(category).sort((a,b)=>sort(a.brand,b.brand)||sort(a.type,b.type)))}).catch(e=>{if(active)setError(e.message)}).finally(()=>{if(active)setLoading(false)})
@@ -64,28 +116,51 @@ export default function CarrelliRapidi({selected,getKey,onToggle,onQuantity,exis
  },[cartId,retry])
  const brands=useMemo(()=>[...new Set(carts.map(c=>c.brand))].sort(sort),[carts])
  const activeCart=carts.find(c=>String(c.id)===cartId)
- const matching=carts.filter(c=>c.brand===brand)
- const displayed=rows.filter(r=>matches(r.codice+" "+r.descrizione,itemQ))
+ const brandCarts=useMemo(()=>carts.filter(c=>c.brand===brand),[carts,brand])
+ useEffect(()=>{
+  let active=true;setSeriesError("")
+  if(!showSeries){setSeriesLoading(false);return}
+  setSeriesLoading(true);setSeriesIndex({brand:"",rows:[]})
+  const ids=brandCarts.map(c=>c.id)
+  async function load(){
+   const out=[]
+   for(let i=0;i<ids.length;i+=40){
+    const part=await all(()=>supabase.from("bolle_righe").select("id,bolla_id,codice,descrizione").in("bolla_id",ids.slice(i,i+40)).order("id"))
+    out.push(...part.map(r=>({...r,series:civilSeries(brand,r)})))
+   }
+   if(active)setSeriesIndex({brand,rows:out})
+  }
+  load().catch(e=>{if(active)setSeriesError(e.message)}).finally(()=>{if(active)setSeriesLoading(false)})
+  return()=>{active=false}
+ },[brand,brandCarts,showSeries,retry])
+ const seriesRows=seriesIndex.brand===brand?seriesIndex.rows:[]
+ const seriesNames=[...new Set(seriesRows.map(r=>r.series))].sort(sort)
+ const matching=brandCarts.filter(c=>!showSeries||series===ALL||seriesRows.some(r=>String(r.bolla_id)===String(c.id)&&r.series===series))
+ const displayed=rows.filter(r=>(!showSeries||series===ALL||civilSeries(brand,r)===series)&&matches(r.codice+" "+r.descrizione,itemQ))
  useEffect(()=>{if(cartId&&!rowLoading&&focusArticle.current&&articleRef.current){articleRef.current.focus();focusArticle.current=false}},[cartId,rowLoading])
  const already=r=>existing.some(m=>r.codice?norm(m.codice)===norm(r.codice):!m.codice&&norm(m.descrizione)===norm(r.descrizione))
  const selection=r=>selected.find(m=>m.key===getKey(r,"carrello_"+cartId))
- function home(){setBrand("");setCartId("");setRows([]);setItemQ("");brandRef.current?.focus()}
- function chooseBrand(b){if(b!==brand){setBrand(b);setCartId("");setRows([]);setItemQ("")}setTimeout(()=>typeRef.current?.focus(),0)}
+ function home(){setBrand("");setSeries(ALL);setCartId("");setRows([]);setItemQ("");brandRef.current?.focus()}
+ function chooseBrand(b){if(b!==brand){setBrand(b);setSeries(ALL);setCartId("");setRows([]);setItemQ("")}setTimeout(()=>(civilBrands.has(norm(b))?seriesRef:typeRef).current?.focus(),0)}
+ function chooseSeries(v){if(v!==series){setSeries(v);setCartId("");setRows([]);setItemQ("")}setTimeout(()=>typeRef.current?.focus(),0)}
  function chooseCart(id){if(id!==cartId){setRows([]);setCartId(id);setItemQ("");setRowLoading(true);focusArticle.current=true}else articleRef.current?.focus()}
  return <section style={{padding:12,border:"1px solid #cbd5e1",borderRadius:12,background:"#f8fafc",marginTop:12,color:"#173653"}}>
   <div style={{fontWeight:800,fontSize:18}}>🛒 Carrelli rapidi</div>
-  <p style={{fontSize:13,margin:"5px 0 12px"}}>Scrivi le prime lettere e scegli un suggerimento. Dopo la marca passi alla tipologia e poi all'articolo.</p>
+  <p style={{fontSize:13,margin:"5px 0 12px"}}>Scrivi le prime lettere e scegli un suggerimento. Per le serie civili scegli anche la serie prima della tipologia.</p>
   {loading?<p>Caricamento carrelli…</p>:error?<div role="alert">{error} <button type="button" style={button} onClick={()=>setRetry(x=>x+1)}>Riprova</button></div>:!carts.length?<p>Nessun carrello salvato. Creali prima da Materiali → Archivio materiali.</p>:<>
    {!carts.some(c=>c.brand!=="Carrelli personalizzati")&&<p style={{fontSize:13}}>I carrelli automatici non risultano ancora salvati. Puoi usare quelli personalizzati già presenti.</p>}
    <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(210px,1fr))",gap:10,alignItems:"start"}}>
     <Combo label="1. Marca" placeholder="Scrivi o scegli la marca…" inputRef={brandRef} value={brand} onPick={chooseBrand} items={brands.map(b=>({value:b,label:b,detail:carts.filter(c=>c.brand===b).length+" carrelli"}))}/>
-    <Combo label="2. Tipologia / carrello" placeholder={brand?"Scrivi o scegli la tipologia…":"Prima scegli la marca"} inputRef={typeRef} disabled={!brand} value={cartId} onPick={chooseCart} items={matching.map(c=>({value:String(c.id),label:c.type}))}/>
+    {showSeries&&<Combo label="2. Serie civile" placeholder={seriesLoading?"Caricamento serie…":"Scegli la serie…"} inputRef={seriesRef} value={series} onPick={chooseSeries} items={[{value:ALL,label:ALL},...seriesNames.map(v=>({value:v,label:v,detail:seriesRows.filter(r=>r.series===v).length+" articoli"}))]}/>}
+    <Combo label={showSeries?"3. Tipologia / carrello":"2. Tipologia / carrello"} placeholder={brand?"Scrivi o scegli la tipologia…":"Prima scegli la marca"} inputRef={typeRef} disabled={!brand} value={cartId} onPick={chooseCart} items={matching.map(c=>({value:String(c.id),label:c.type}))}/>
     <div style={{minWidth:0}}>
-     <label htmlFor="220v-articolo-rapido" style={{display:"block",fontSize:13,fontWeight:700,marginBottom:5}}>3. Descrizione articolo</label>
+     <label htmlFor="220v-articolo-rapido" style={{display:"block",fontSize:13,fontWeight:700,marginBottom:5}}>{showSeries?"4. Descrizione articolo":"3. Descrizione articolo"}</label>
      <input id="220v-articolo-rapido" ref={articleRef} style={{...field,background:!activeCart?"#e9edf2":"white"}} disabled={!activeCart||rowLoading} value={itemQ} placeholder={activeCart?"Scrivi descrizione o codice…":"Prima scegli la tipologia"} onChange={e=>setItemQ(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();if(displayed.length===1&&!already(displayed[0])){const r=displayed[0],sel=selection(r);if(sel)onQuantity(sel.key,(Number(sel.quantita)||0)+1);else onToggle(r,"carrello_"+cartId)}}}}/>
     </div>
    </div>
-   <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginTop:10,gap:8}}><small>{brand?brand:"Tutte le marche"}{activeCart?" › "+activeCart.type:""}</small><button type="button" style={button} onClick={home}>Azzera filtri</button></div>
+   {showSeries&&seriesLoading&&<small>Caricamento delle serie della marca…</small>}
+   {showSeries&&seriesError&&<div role="alert">Serie non caricate: {seriesError} <button type="button" style={button} onClick={()=>setRetry(x=>x+1)}>Riprova</button></div>}
+   <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginTop:10,gap:8}}><small>{brand?brand:"Tutte le marche"}{showSeries&&series!==ALL?" › "+series:""}{activeCart?" › "+activeCart.type:""}</small><button type="button" style={button} onClick={home}>Azzera filtri</button></div>
    {activeCart&&<>
     {rowLoading?<p>Caricamento materiali…</p>:rowError?<div role="alert">{rowError} <button type="button" style={button} onClick={()=>setRetry(x=>x+1)}>Riprova</button></div>:<div style={{display:"grid",gap:6,marginTop:10,maxHeight:450,overflowY:"auto"}}>
      <small>{displayed.length} materiali · Premi + per selezionare</small>

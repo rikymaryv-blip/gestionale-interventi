@@ -2180,6 +2180,7 @@ export default function CarrelliPage() {
   return (
     <div style={isMobile ? { padding: 8, width: "100%", boxSizing: "border-box", overflowX: "hidden" } : { padding: 20 }}>
       <h2>🛒 Carrelli</h2>
+      <button style={{padding:"10px 14px",borderRadius:8,border:"1px solid #1976d2",background:"#e7f1ff",color:"#084298",marginBottom:12}} onClick={()=>navigate("/archivio-materiali")}>🔎 Archivio e creazione carrelli automatici</button>
 
       {interventoIdDaUrl && (
         <div style={{

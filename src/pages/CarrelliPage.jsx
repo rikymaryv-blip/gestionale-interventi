@@ -147,19 +147,27 @@ export default function CarrelliPage() {
   }
 
   async function caricaCarrelli() {
-    const { data, error } = await supabase
-      .from("bolle_acquisto")
-      .select("*")
-      .eq("tipo", "carrello")
-      .order("data", { ascending: false })
-
-    if (error) {
-      console.error(error)
-      alert("Errore caricamento carrelli: " + error.message)
-      return
+    const carrelliCompleti = []
+    for (let i = 0; i < 200; i++) {
+      const { data, error } = await supabase
+        .from("bolle_acquisto")
+        .select("*")
+        .eq("tipo", "carrello")
+        .order("data", { ascending: false })
+        .order("id", { ascending: false })
+        .range(i * 500, i * 500 + 499)
+      if (error) {
+        console.error(error)
+        alert("Errore caricamento carrelli: " + error.message)
+        return
+      }
+      carrelliCompleti.push(...(data || []))
+      if (!data || data.length < 500) {
+        setCarrelli(carrelliCompleti)
+        return
+      }
     }
-
-    setCarrelli(data || [])
+    alert("Limite di caricamento raggiunto: elenco non aggiornato.")
   }
 
   async function caricaInsiemiCarrelli() {

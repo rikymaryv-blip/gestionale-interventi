@@ -4,6 +4,7 @@ import { useState } from "react"
 // PAGINE
 import InterventiPage from "./pages/InterventiPage"
 import ListinoPage from "./pages/ListinoPage"
+import ArchivioMaterialiPage from "./pages/ArchivioMaterialiPage"
 import BollettinoPage from "./pages/BollettinoPage"
 import CalendarMonth from "./components/calendar/CalendarMonth"
 import ClientiPage from "./pages/ClientiPage"
@@ -140,6 +141,7 @@ function Menu() {
         <div style={subMenuBar}>
           {btn("/bolle", "Bolle", "📥")}
           {btn("/carrelli", "Carrelli", "🛒")}
+          {btn("/archivio-materiali", "Archivio materiali", "🔎")}
           {btn("/preferiti", "Preferiti", "⭐")}
           {btn("/listino", "Listino", "📦")}
         </div>
@@ -198,6 +200,7 @@ export default function App() {
           <Route path="/punti-luce-stanze-tipo" element={<PuntiLuceStanzeTipoPage />} />
           <Route path="/clienti" element={<ClientiPage />} />
           <Route path="/listino" element={<ListinoPage />} />
+          <Route path="/archivio-materiali" element={<ArchivioMaterialiPage />} />
           <Route path="/bollettino/:id" element={<BollettinoPage />} />
           <Route path="/fatture" element={<FatturePage />} />
           <Route path="/storico-fatture" element={<StoricoFatturePage />} />

@@ -377,31 +377,78 @@ function PhotoImporter({onImported}){
     if(!code||code.length>120||typeof image!=="string"||!/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(image))throw Error("Foto o codice non valido.")
     return [code,image]
    })
+   const articles=Array.isArray(data.articles)?data.articles.map(r=>({id:clean(r.id),code:clean(r.code),description:clean(r.description),brand:clean(r.brand),group:clean(r.group),series:clean(r.series)})):null
+   if(articles&&(articles.length>50000||articles.some(r=>!r.id||!r.description)))throw Error("Archivio articoli non valido.")
    const db=await openPhotos()
    await new Promise((resolve,reject)=>{
     const tx=db.transaction("photos","readwrite"),store=tx.objectStore("photos")
     tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||Error("Importazione annullata"))
     for(const [code,image] of entries)store.put(image,code)
+    if(articles)store.put(articles,"@220V_ARTICLES")
+    const req=store.get("@220V_PHOTO_CODES");req.onsuccess=()=>store.put([...new Set([...(Array.isArray(req.result)?req.result:[]),...entries.map(r=>r[0])])],"@220V_PHOTO_CODES")
    })
-   setMsg(entries.length+" foto importate. Cerca il materiale per vederle.");onImported()
+   setMsg((articles?articles.length+" materiali e ":"")+entries.length+" foto importate. Cerca il materiale per vederle.");onImported()
   }catch(e){setMsg("Importazione non riuscita: "+e.message)}finally{setBusy(false)}
  }
  return <div style={{padding:10,border:"1px solid #cbd5e1",borderRadius:9,margin:"10px 0",background:"#f8fafc",color:"#173653"}}>
-  <label style={{fontSize:13,fontWeight:700}}>Foto materiali <input type="file" accept=".json,application/json" disabled={busy} onChange={load} style={{display:"block",marginTop:5,maxWidth:"100%"}}/></label>
-  <small>Carica il pacchetto foto 220V (.json). Le immagini restano in questo browser e non vengono pubblicate.</small>
+  <label style={{fontSize:13,fontWeight:700}}>Importa archivio materiali e foto <input type="file" accept=".json,application/json" disabled={busy} onChange={load} style={{display:"block",marginTop:5,maxWidth:"100%"}}/></label>
+  <small>Carica il pacchetto unico 220V (.json). Materiali e foto restano in questo browser; non vengono pubblicati.</small>
   {busy&&<div role="status">Importazione…</div>}{msg&&<div role="status" style={{marginTop:5,fontWeight:600}}>{msg}</div>}
  </div>
 }
 
+
+function RicercaCompleta({selected:rawSelected,getKey,onToggle,onQuantity,existing:rawExisting}){
+ const selected=asArray(rawSelected),existing=asArray(rawExisting),rev=React.useContext(PhotoContext)
+ const [articles,setArticles]=useState([]),[photoCodes,setPhotoCodes]=useState([]),[query,setQuery]=useState(""),[onlyPhotos,setOnlyPhotos]=useState(false),[brand,setBrand]=useState(""),[page,setPage]=useState(0),[busy,setBusy]=useState(true),[error,setError]=useState("")
+ useEffect(()=>{
+  let active=true;setBusy(true);setError("")
+  Promise.all([photoGet("@220V_ARTICLES"),photoGet("@220V_PHOTO_CODES")]).then(([a,p])=>{if(active){setArticles(asArray(a));setPhotoCodes(Array.isArray(p)?p:[])}}).catch(e=>{if(active)setError(e.message)}).finally(()=>{if(active)setBusy(false)})
+  return()=>{active=false}
+ },[rev])
+ const hasPhoto=useMemo(()=>new Set(photoCodes),[photoCodes])
+ const brands=useMemo(()=>[...new Set(articles.map(r=>r.brand).filter(Boolean))].sort(sort),[articles])
+ const results=useMemo(()=>{
+  const q=upper(query)
+  return articles.filter(r=>(!brand||r.brand===brand)&&(!onlyPhotos||hasPhoto.has(upper(r.code)))&&q.split(/\s+/).every(w=>upper([r.code,r.description,r.brand,r.group,r.series].join(" ")).includes(w))).sort((a,b)=>Number(upper(b.code)===q)-Number(upper(a.code)===q))
+ },[articles,query,brand,onlyPhotos,hasPhoto])
+ const totalPages=Math.max(1,Math.ceil(results.length/50)),cur=Math.min(page,totalPages-1)
+ const row=r=>({codice:r.code,descrizione:r.description})
+ const source="archivio_completo"
+ const find=r=>selected.find(m=>m.key===getKey(row(r),source))||selected.find(m=>r.code?norm(m.codice)===norm(r.code):!m.codice&&norm(m.descrizione)===norm(r.description))
+ const used=r=>existing.some(m=>r.code?norm(m.codice)===norm(r.code):!m.codice&&norm(m.descrizione)===norm(r.description))
+ function add(r){if(used(r))return;const s=find(r);if(s)onQuantity(s.key,(Number(s.quantita)||0)+1);else onToggle(row(r),source)}
+ return <section style={{padding:12,border:"1px solid #cbd5e1",borderRadius:12,marginTop:10,background:"#f8fafc",color:"#173653"}}>
+  <div style={{fontWeight:800,fontSize:18}}>Tutti i materiali</div>
+  {busy?<p>Caricamento archivio…</p>:error?<p role="alert">Archivio locale non leggibile: {error}</p>:!articles.length?<p role="status">Nessun archivio completo importato. Carica sopra il file materiali + foto 220V. Il solo pacchetto foto non contiene le descrizioni.</p>:<>
+   <p style={{margin:"6px 0",fontSize:13}}>{articles.length.toLocaleString("it-IT")} materiali disponibili · {articles.filter(r=>hasPhoto.has(upper(r.code))).length} con foto</p>
+   <input type="search" aria-label="Cerca tutti i materiali" style={{...field,fontSize:16}} value={query} onChange={e=>{setQuery(e.target.value);setPage(0)}} placeholder="Cerca codice Sonepar, descrizione, marca…" onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();if(results.length===1)add(results[0])}}}/>
+   <div style={{display:"flex",gap:10,alignItems:"center",flexWrap:"wrap",margin:"8px 0"}}>
+    <select aria-label="Filtra marca" style={{...field,width:"auto",maxWidth:"100%"}} value={brand} onChange={e=>{setBrand(e.target.value);setPage(0)}}><option value="">Tutte le marche</option>{brands.map(b=><option key={b} value={b}>{b}</option>)}</select>
+    <label style={{fontSize:13}}><input type="checkbox" checked={onlyPhotos} onChange={e=>{setOnlyPhotos(e.target.checked);setPage(0)}}/> Solo materiali con foto</label>
+   </div>
+   <small>{results.length} risultati · pagina {cur+1}/{totalPages}</small>
+   <div style={{display:"grid",gap:6,maxHeight:500,overflowY:"auto",marginTop:6}}>
+    {results.slice(cur*50,cur*50+50).map(r=>{const sel=find(r),u=used(r);return <div key={r.id} style={{display:"flex",alignItems:"center",gap:8,border:"1px solid #cbd5e1",borderRadius:9,padding:10,background:u?"#dcfce7":sel?"#dbeafe":"white"}}>
+     <PhotoThumb code={r.code}/><div style={{flex:1,minWidth:0,overflowWrap:"anywhere"}}><b>{r.description}</b><small style={{display:"block",color:"#64748b"}}>{r.code||"Senza codice"} · {r.brand} · {r.series||r.group}</small>{u&&<small>✓ Già nell'intervento</small>}</div>
+     {!u&&<div style={{display:"flex",gap:4,alignItems:"center"}}>{sel&&<><button type="button" aria-label="Riduci quantità" style={button} onClick={()=>onQuantity(sel.key,Math.max(1,(Number(sel.quantita)||1)-1))}>−</button><input type="number" aria-label="Quantità" min="1" value={sel.quantita} style={{width:48,padding:7}} onChange={e=>onQuantity(sel.key,e.target.value)}/></>}<button type="button" aria-label="Aggiungi articolo" style={{...button,background:"#1976d2",color:"white",fontWeight:800}} onClick={()=>add(r)}>+</button></div>}
+    </div>})}
+   </div>
+   {!results.length&&<p>Nessun risultato. Prova un altro codice o togli i filtri.</p>}
+   {totalPages>1&&<div style={{display:"flex",justifyContent:"space-between",marginTop:8}}><button type="button" style={button} disabled={cur===0} onClick={()=>setPage(cur-1)}>← Precedente</button><button type="button" style={button} disabled={cur===totalPages-1} onClick={()=>setPage(cur+1)}>Successiva →</button></div>}
+  </>}
+ </section>
+}
+
 export default function CarrelliRapidi(props){
- const [mode,setMode]=useState("catalogo"),[photoRevision,setPhotoRevision]=useState(0)
+ const [mode,setMode]=useState("completo"),[photoRevision,setPhotoRevision]=useState(0)
  return <PhotoContext.Provider value={photoRevision}><div style={{marginTop:10}}>
   <PhotoImporter onImported={()=>setPhotoRevision(n=>n+1)}/>
   <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
-   {[["catalogo","Cataloghi produttori"],["archivio","Archivio e carrelli esistenti"]].map(([key,label])=><button key={key} type="button" style={{...button,flex:1,background:mode===key?"#173653":"white",color:mode===key?"white":"#173653",fontWeight:700,textAlign:"center"}} onClick={()=>setMode(key)}>{label}</button>)}
+   {[["completo","Tutti i materiali"],["catalogo","Cataloghi produttori"],["archivio","Archivio e carrelli esistenti"]].map(([key,label])=><button key={key} type="button" style={{...button,flex:1,background:mode===key?"#173653":"white",color:mode===key?"white":"#173653",fontWeight:700,textAlign:"center"}} onClick={()=>setMode(key)}>{label}</button>)}
   </div>
-  <MaterialiErrorBoundary key={mode} onFallback={()=>setMode(mode==="catalogo"?"archivio":"catalogo")}>
-   {mode==="catalogo"?<CatalogoGuidato {...props}/>:<ArchivioRapido {...props}/>}
+  <MaterialiErrorBoundary key={mode} onFallback={()=>setMode(mode==="completo"?"catalogo":"completo")}>
+   {mode==="completo"?<RicercaCompleta {...props}/>:mode==="catalogo"?<CatalogoGuidato {...props}/>:<ArchivioRapido {...props}/>}
   </MaterialiErrorBoundary>
  </div></PhotoContext.Provider>
 }

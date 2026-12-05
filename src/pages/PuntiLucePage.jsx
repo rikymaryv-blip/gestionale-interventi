@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react"
 import { supabase } from "../supabaseClient"
-import * as XLSX from "xlsx"
+import ExcelJS from "exceljs"
+import { saveAs } from "file-saver"
 
 const serieCivili = ["Living", "Matix", "Linea", "Now", "Altro"]
 
@@ -1042,234 +1043,127 @@ export default function PuntiLucePage() {
     }
   }, [stanze, vociDB, totaliFilo, riepilogoLinee])
 
-  const distintaMateriali = useMemo(() => {
-    const mappa = new Map()
-
-    function aggiungi(descrizione, quantita, gruppo) {
-      const qta = Number(quantita || 0)
-
-      if (!descrizione || qta <= 0) return
-
-      const chiave = `${gruppo}__${descrizione}`
-
-      if (!mappa.has(chiave)) {
-        mappa.set(chiave, {
-          gruppo,
-          descrizione,
-          quantita: 0
-        })
-      }
-
-      mappa.get(chiave).quantita += qta
-    }
-
-    stanze.forEach((stanza) => {
-      scatoleDisponibili.forEach((scatola) => {
-        const quantita = Number(
-          stanza.scatole?.[scatola.codice] || 0
-        )
-
-        aggiungi(
-          scatola.descrizioneSupporto,
-          quantita,
-          "MATERIALI BASE"
-        )
-
-        aggiungi(
-          scatola.descrizionePlacca,
-          quantita,
-          "MATERIALI BASE"
-        )
-      })
-
-      ;(stanza.punti || []).forEach((punto) => {
-        aggiungi(
-          punto.descrizione || punto.tipo,
-          punto.quantita,
-          labelCapitolo(punto.capitolo)
-        )
-      })
-    })
-
-    return [...mappa.values()].sort((a, b) => {
-      if (a.gruppo !== b.gruppo) {
-        return a.gruppo.localeCompare(b.gruppo)
-      }
-
-      return a.descrizione.localeCompare(b.descrizione)
-    })
-  }, [stanze, vociDB])
-
-  function esportaExcel() {
+  async function esportaExcel() {
     if (!clienteId || !serie) {
       alert("Seleziona cliente e serie")
       return
     }
 
-    if (
-      stanze.length === 0 &&
-      movimentiFilo.length === 0 &&
-      lineeGenerali.length === 0
-    ) {
-      alert("Non ci sono dati da esportare")
+    if (stanze.length === 0) {
+      alert("Non ci sono stanze da esportare")
       return
     }
 
-    const righe = []
+    const file = new ExcelJS.Workbook()
+    const foglio = file.addWorksheet("Punti luce", {
+      views: [{ showGridLines: false }],
+      pageSetup: { paperSize: 9, orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 0 }
+    })
+    foglio.columns = [{ width: 3 }, { width: 51 }, { width: 16 }]
+    const font = { name: "Helvetica Neue", size: 10 }
+    const totali = new Map()
 
-    righe.push(["PROGETTO PUNTI LUCE"])
-    righe.push(["Cliente", clienteSelezionato?.nome || ""])
-    righe.push(["Serie civile", serie])
-    righe.push(["Data esportazione", new Date().toLocaleDateString()])
-    righe.push([])
+    function sfondo(cella, argb) {
+      cella.fill = { type: "pattern", pattern: "solid", fgColor: { argb } }
+    }
+
+    function fascia(testo, colore, sfondoFascia, dimensione = 11) {
+      const riga = foglio.addRow([null, testo])
+      foglio.mergeCells(riga.number, 2, riga.number, 3)
+      riga.height = dimensione === 14 ? 26 : 21
+      const cella = riga.getCell(2)
+      cella.font = { ...font, bold: true, size: dimensione, color: { argb: colore } }
+      cella.alignment = { vertical: "middle" }
+      sfondo(cella, sfondoFascia)
+    }
+
+    function rigaVoce(descrizione, quantita, alternata, intestazione = false, totale = false) {
+      const riga = foglio.addRow([null, descrizione, quantita])
+      for (const colonna of [2, 3]) {
+        const cella = riga.getCell(colonna)
+        cella.font = {
+          ...font,
+          bold: intestazione || totale,
+          color: { argb: colonna === 3 && !intestazione ? "FF116568" : "FF162F44" }
+        }
+        cella.alignment = {
+          vertical: "middle",
+          horizontal: colonna === 3 ? "center" : "left",
+          wrapText: colonna === 2
+        }
+        sfondo(cella, intestazione ? "FFDCE7EF" : alternata ? "FFF0F5F8" : "FFFFFFFF")
+      }
+      return riga
+    }
+
+    foglio.addRow([])
+    fascia("220V  |  Punti luce", "FF132C43", "FFFFFFFF", 14)
+    const data = new Date().toLocaleDateString("it-IT", { timeZone: "Europe/Rome" })
+    const nome = clienteSelezionato?.nome || "Cliente"
+    fascia(`${nome}  ·  ${data}`, "FF465F73", "FFFFFFFF", 10)
 
     stanze.forEach((stanza, indice) => {
-      righe.push([`STANZA ${indice + 1}`, stanza.nome])
-      righe.push(["SCATOLE"])
-      righe.push(["Tipo", "Quantità", "Moduli totali"])
+      const voci = new Map()
 
-      scatoleDisponibili.forEach((scatola) => {
-        const quantita = Number(stanza.scatole?.[scatola.codice] || 0)
+      function aggiungiVoce(testo, quantita) {
+        const descrizione = String(testo || "").trim().replace(/\s+/g, " ")
+        const numero = Number(quantita)
+        if (!descrizione || !Number.isFinite(numero) || numero <= 0) return
 
-        if (quantita > 0) {
-          righe.push([
-            scatola.codice,
-            quantita,
-            quantita * scatola.moduli
-          ])
-        }
+        const chiave = descrizione.toLocaleLowerCase("it-IT")
+        const voce = voci.get(chiave) || { descrizione, quantita: 0 }
+        voce.quantita += numero
+        voci.set(chiave, voce)
+      }
+
+      scatoleDisponibili.forEach(({ codice }) => {
+        aggiungiVoce(`Scatole ${codice}`, stanza.scatole?.[codice])
       })
+      for (const punto of stanza.punti || []) {
+        aggiungiVoce(punto.descrizione || punto.tipo || labelCapitolo(punto.capitolo), punto.quantita)
+      }
 
-      righe.push([])
-      righe.push(["PUNTI LUCE"])
-      righe.push([
-        "Capitolo",
-        "Quantità",
-        "Descrizione",
-        "Posti",
-        "Moduli"
-      ])
+      foglio.addRow([])
+      fascia(stanza.nome?.trim() || `Stanza ${indice + 1}`, "FFFFFFFF", "FF183650")
+      rigaVoce("Cosa ho fatto", "Quantità", false, true)
 
-      ;(stanza.punti || []).forEach((punto) => {
-        righe.push([
-          labelCapitolo(punto.capitolo),
-          Number(punto.quantita || 0),
-          punto.descrizione || "",
-          Number(punto.posti || 0),
-          calcolaModuliPunto(punto)
-        ])
-      })
-
-      righe.push([])
-      righe.push([])
+      let alternata = false
+      for (const [chiave, voce] of voci) {
+        const totale = totali.get(chiave) || { descrizione: voce.descrizione, quantita: 0 }
+        rigaVoce(totale.descrizione, voce.quantita, alternata)
+        totale.quantita += voce.quantita
+        totali.set(chiave, totale)
+        alternata = !alternata
+      }
     })
 
-    righe.push(["FILO PORTATO E TOLTO"])
-    righe.push([
-      "Movimento",
-      "Sezione",
-      "Colore",
-      "Metri",
-      "Note"
-    ])
+    const ultimaRigaStanze = foglio.rowCount
+    foglio.addRow([])
+    fascia("Totale generale", "FFFFFFFF", "FF0E665F")
+    rigaVoce("Cosa ho fatto", "Quantità totale", false, true)
 
-    movimentiFilo.forEach((movimento) => {
-      righe.push([
-        movimento.movimento === "tolto" ? "Tolto" : "Portato",
-        movimento.sezione || "",
-        movimento.colore || "",
-        Number(movimento.metri || 0),
-        movimento.note || ""
-      ])
-    })
+    let alternata = false
+    for (const { descrizione, quantita } of totali.values()) {
+      const indiceRiga = foglio.rowCount + 1
+      const criterio = `SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(B${indiceRiga},"~","~~"),"*","~*"),"?","~?")`
+      rigaVoce(descrizione, {
+        formula: `SUMIF(B5:B${ultimaRigaStanze},"="&${criterio},C5:C${ultimaRigaStanze})`,
+        result: quantita
+      }, alternata, false, true)
+      alternata = !alternata
+    }
 
-    righe.push([])
-    righe.push(["Totale metri portati", totaliFilo.portati])
-    righe.push(["Totale metri tolti", totaliFilo.tolti])
-    righe.push(["Metri netti", totaliFilo.netti])
-    righe.push([])
-
-    righe.push(["LINEE POSATE"])
-    righe.push([
-      "Descrizione linea",
-      "Metri linea",
-      "Sezione",
-      "Numero fili",
-      "Metri conduttore",
-      "Note"
-    ])
-
-    lineeGenerali.forEach((linea) => {
-      righe.push([
-        linea.descrizione || "",
-        Number(linea.lunghezza || 0),
-        linea.sezione || "",
-        Number(linea.numeroFili || 0),
-        metriConduttoreLinea(linea),
-        linea.note || ""
-      ])
-    })
-
-    righe.push([])
-    righe.push(["Totale metri linee", riepilogoLinee.metriLinee])
-    righe.push([
-      "Totale metri conduttore",
-      riepilogoLinee.metriConduttore
-    ])
-    righe.push([])
-
-    righe.push(["RIEPILOGO FILI PER SEZIONE"])
-    righe.push([
-      "Sezione",
-      "Portati",
-      "Tolti",
-      "Netti",
-      "Metri linee",
-      "Metri conduttore"
-    ])
-
-    riepilogoFili.forEach((riga) => {
-      righe.push([
-        riga.sezione,
-        riga.metriPortati,
-        riga.metriTolti,
-        riga.metriNetti,
-        riga.metriLinee,
-        riga.metriConduttore
-      ])
-    })
-
-    righe.push([])
-    righe.push(["DISTINTA MATERIALI"])
-    righe.push(["Gruppo", "Descrizione", "Quantità"])
-
-    distintaMateriali.forEach((voce) => {
-      righe.push([voce.gruppo, voce.descrizione, voce.quantita])
-    })
-
-    const foglio = XLSX.utils.aoa_to_sheet(righe)
-
-    foglio["!cols"] = [
-      { wch: 26 },
-      { wch: 42 },
-      { wch: 18 },
-      { wch: 18 },
-      { wch: 20 },
-      { wch: 30 }
-    ]
-
-    const file = XLSX.utils.book_new()
-
-    XLSX.utils.book_append_sheet(file, foglio, "Punti luce")
-
-    const nomeCliente = String(clienteSelezionato?.nome || "cliente")
-      .replace(/[\/:*?"<>|]/g, "_")
-      .trim()
-
-    XLSX.writeFile(
-      file,
-      `punti_luce_${nomeCliente}_${serie}.xlsx`
-    )
+    foglio.pageSetup.printArea = `B2:C${foglio.rowCount}`
+    const nomeFile = `punti_luce_${nome}_${serie}`.replace(/[\\/:*?"<>|]/g, "_")
+    try {
+      const buffer = await file.xlsx.writeBuffer()
+      saveAs(new Blob([buffer], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      }), `${nomeFile}.xlsx`)
+    } catch (errore) {
+      console.error("Errore export punti luce", errore)
+      alert("Impossibile esportare i punti luce. Riprova.")
+    }
   }
 
   async function cancellaProgetto() {

@@ -168,6 +168,12 @@ function Menu() {
         {capitolo("calendario", "Calendario", "📅")}
         {capitolo("interventi", "Interventi", "🧾")}
         {capitolo("punti_luce", "Punti Luce", "💡")}
+        <a
+          href="https://quadri-220v-studio-riccardo.riky-maryv.chatgpt.site"
+          style={{ ...menuBtn, display: "inline-flex", alignItems: "center", color: "black", fontWeight: "bold", textDecoration: "none" }}
+        >
+          ⚡ Quadri 220V
+        </a>
         {capitolo("anagrafiche", "Anagrafiche", "👤")}
         {capitolo("materiali", "Materiali", "📦", true)}
         {capitolo("fatturazione", "Fatturazione", "💰", true)}

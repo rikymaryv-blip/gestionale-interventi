@@ -18,8 +18,10 @@ export default function CalendarMonth() {
   // null = tutti; [] = nessuno. La selezione si conserva tornando dagli interventi.
   const [operatoriFiltro, setOperatoriFiltro] = useState(() => {
     try {
-      const salvati = JSON.parse(sessionStorage.getItem("calendario_operatori") || "null")
-      return Array.isArray(salvati) ? salvati.map(String) : null
+      // Migra il filtro della vecchia sessione; la memoria permanente vale anche dopo la chiusura del browser.
+      const precedente = localStorage.getItem("calendario_operatori") ?? sessionStorage.getItem("calendario_operatori")
+      const salvati = JSON.parse(precedente ?? "null")
+      return Array.isArray(salvati) ? [...new Set(salvati.filter(id => id != null).map(String))] : null
     } catch { return null }
   })
   const [sceltaOperatoriAperta, setSceltaOperatoriAperta] = useState(false)
@@ -118,7 +120,9 @@ export default function CalendarMonth() {
   }, [mese])
 
   useEffect(() => {
-    sessionStorage.setItem("calendario_operatori", JSON.stringify(operatoriFiltro))
+    const valore = JSON.stringify(operatoriFiltro)
+    try { localStorage.setItem("calendario_operatori", valore) } catch {}
+    try { sessionStorage.setItem("calendario_operatori", valore) } catch {}
   }, [operatoriFiltro])
 
   function operatoreVisibile(id) {

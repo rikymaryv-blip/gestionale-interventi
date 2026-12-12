@@ -2,12 +2,22 @@ import { useEffect, useState, useRef } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { supabase } from "../supabaseClient"
 
+const MARCA_IMPORT = "[220V:IMPORTAZIONE] "
+const MARCA_ARCHIVIO = "[220V:IMPORTATA] "
+const categoriaCarrello = c => String(c?.descrizione_ricerca || "").startsWith(MARCA_ARCHIVIO) ? "archivio" : String(c?.descrizione_ricerca || "").startsWith(MARCA_IMPORT) ? "importazione" : "materiali"
+const promemoriaCarrello = c => String(c?.descrizione_ricerca || "").replace(/^\[220V:(IMPORTAZIONE|IMPORTATA)\] /, "")
+const marcaCategoria = categoria => categoria === "archivio" ? MARCA_ARCHIVIO : categoria === "importazione" ? MARCA_IMPORT : ""
 export default function CarrelliPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const interventoIdDaUrl = searchParams.get("intervento_id")
 
   const [carrelli, setCarrelli] = useState([])
+  const [categoriaVista, setCategoriaVista] = useState("materiali")
+  const [filtroImport, setFiltroImport] = useState("")
+  const [verificaImport, setVerificaImport] = useState(null)
+  const [lavoroImport, setLavoroImport] = useState(false)
+  const carrelliMateriali = carrelli.filter(c => categoriaCarrello(c) === "materiali")
   const [righe, setRighe] = useState([])
   const [selected, setSelected] = useState(null)
 
@@ -510,7 +520,7 @@ export default function CarrelliPage() {
 
     const carrelloContesto = selected?.id
       ? selected
-      : carrelli.find(c =>
+      : carrelliMateriali.find(c =>
           String(c.nome || c.nome_carrello || "").trim().toLowerCase() === String(ricercaNomeCarrello || "").trim().toLowerCase() &&
           String(c.insieme_carrello || "").trim() === String(ricercaInsieme || "").trim()
         )
@@ -621,7 +631,7 @@ export default function CarrelliPage() {
 
       if (ricercaNomeCarrello.trim() && ricercaInsieme) {
         const nomeScelto = ricercaNomeCarrello.trim().toLowerCase()
-        idsCarrelliContesto = carrelli
+        idsCarrelliContesto = carrelliMateriali
           .filter(c =>
             String(c.nome || c.nome_carrello || "").trim().toLowerCase() === nomeScelto &&
             String(c.insieme_carrello || "").trim() === ricercaInsieme
@@ -768,7 +778,7 @@ export default function CarrelliPage() {
     const nomeScelto = String(valore || "").trim()
     const nomeSceltoLower = nomeScelto.toLowerCase()
 
-    const carrelliCompatibili = carrelli.filter(c =>
+    const carrelliCompatibili = carrelliMateriali.filter(c =>
       String(c.nome || c.nome_carrello || "").trim().toLowerCase() === nomeSceltoLower
     )
 
@@ -820,7 +830,7 @@ export default function CarrelliPage() {
 
     const testoNome = ricercaNomeCarrello.trim().toLowerCase()
     if (testoNome) {
-      const compatibili = carrelli.filter(c =>
+      const compatibili = carrelliMateriali.filter(c =>
         String(c.insieme_carrello || "").trim().toLowerCase() === fornitoreScelto.toLowerCase() &&
         String(c.nome || c.nome_carrello || "").trim().toLowerCase().includes(testoNome)
       )
@@ -1002,7 +1012,7 @@ export default function CarrelliPage() {
     }
 
     setSelected(c)
-    setDescrizioneRicerca(c.descrizione_ricerca || "")
+    setDescrizioneRicerca(promemoriaCarrello(c))
     setFiltro1("")
     setFiltro2("")
     setFiltro3("")
@@ -1710,7 +1720,7 @@ export default function CarrelliPage() {
     const { error } = await supabase
       .from("bolle_acquisto")
       .update({
-        descrizione_ricerca: descrizioneRicerca
+        descrizione_ricerca: marcaCategoria(categoriaCarrello(selected)) + descrizioneRicerca
       })
       .eq("id", selected.id)
 
@@ -1724,12 +1734,12 @@ export default function CarrelliPage() {
 
     setSelected({
       ...selected,
-      descrizione_ricerca: descrizioneRicerca
+      descrizione_ricerca: marcaCategoria(categoriaCarrello(selected)) + descrizioneRicerca
     })
 
     setCarrelli(carrelli.map(c =>
       c.id === selected.id
-        ? { ...c, descrizione_ricerca: descrizioneRicerca }
+        ? { ...c, descrizione_ricerca: marcaCategoria(categoriaCarrello(selected)) + descrizioneRicerca }
         : c
     ))
   }
@@ -2007,7 +2017,7 @@ export default function CarrelliPage() {
           data: new Date().toISOString(),
           tipo: "carrello",
           usata: false,
-          descrizione_ricerca: ""
+          descrizione_ricerca: categoriaVista === "importazione" ? MARCA_IMPORT : ""
         })
         .select()
         .single()
@@ -2038,11 +2048,11 @@ export default function CarrelliPage() {
         return
       }
 
-      await aggiornaPreferiti(materiali)
+      if (categoriaVista !== "importazione") await aggiornaPreferiti(materiali)
 
       const conPrezzo = materiali.filter(m => Number(m.prezzo || 0) > 0).length
 
-      alert(`✅ Carrello importato e preferiti aggiornati\nRighe: ${materiali.length}\nRighe con prezzo: ${conPrezzo}`)
+      alert(`✅ ${categoriaVista === "importazione" ? "Carrello importato, pronto per il controllo listino" : "Carrello importato e preferiti aggiornati"}\nRighe: ${materiali.length}\nRighe con prezzo: ${conPrezzo}`)
 
       caricaCarrelli()
     } finally {
@@ -2050,6 +2060,56 @@ export default function CarrelliPage() {
     }
   }
 
+  async function cambiaCategoria(c, categoria) {
+    if (!c?.id || lavoroImport || caricandoCSV) return
+    if (!window.confirm("Spostare " + (c.nome_carrello || c.nome) + " in " + categoria + "? Le righe e il fornitore restano invariati.")) return
+    const descrizione_ricerca = marcaCategoria(categoria) + promemoriaCarrello(c)
+    const { data, error } = await supabase.from("bolle_acquisto").update({ descrizione_ricerca }).eq("id", c.id).eq("tipo","carrello").select("id")
+    if (error || !data?.length) { alert("Categoria non salvata: " + (error?.message || "nessuna riga aggiornata")); return }
+    setCarrelli(prev => prev.map(x => x.id === c.id ? {...x, descrizione_ricerca} : x))
+    azzeraRicercaCarrelli()
+    setVerificaImport(null)
+    setCategoriaVista(categoria)
+  }
+  async function controllaListino(c) {
+    if (lavoroImport) return
+    setLavoroImport(true); setVerificaImport(null)
+    try {
+      const tutte = []
+      for(let pagina=0;;pagina++){
+        const {data,error} = await supabase.from("bolle_righe").select("id,codice,descrizione,prezzo").eq("bolla_id",c.id).order("id").range(pagina*500,pagina*500+499)
+        if(error) throw error
+        tutte.push(...(data||[]))
+        if(!data || data.length<500) break
+      }
+      const mappa = new Map()
+      for(const row of tutte) {
+        const codice = String(row.codice||"").trim(), descrizione = String(row.descrizione||"").trim()
+        if(codice && descrizione && !mappa.has(codice)) mappa.set(codice,{codice,descrizione,prezzo:Number(row.prezzo)||0})
+      }
+      const codici = [...mappa.keys()], presenti = new Set()
+      for(let i=0;i<codici.length;i+=100){
+        const {data,error}=await supabase.from("articoli_prezzi").select("codice").in("codice",codici.slice(i,i+100))
+        if(error) throw error
+        for(const row of data||[]) presenti.add(row.codice)
+      }
+      setVerificaImport({id:c.id, righe:[...mappa.values()].map(row=>({...row,presente:presenti.has(row.codice)})), nonValidi:tutte.filter(row=>!String(row.codice||"").trim()||!String(row.descrizione||"").trim()).length})
+    }catch(error){alert("Controllo non riuscito: "+error.message)}finally{setLavoroImport(false)}
+  }
+  async function aggiungiAlListino(c) {
+    if(lavoroImport || verificaImport?.id !== c.id) return
+    const nuovi=verificaImport.righe.filter(row=>!row.presente)
+    if(!nuovi.length || !window.confirm("Aggiungere "+nuovi.length+" nuovi codici al listino senza sovrascrivere gli esistenti?")) return
+    setLavoroImport(true)
+    try{
+      for(let i=0;i<nuovi.length;i+=100){
+        const {error}=await supabase.from("articoli_prezzi").upsert(nuovi.slice(i,i+100).map(row=>({codice:row.codice,descrizione:row.descrizione,prezzo:row.prezzo,prezzo_netto:row.prezzo,prezzo_lordo:0,ean:"",produttore:"",unita_misura:"PZ",attivo:true,aggiornato_il:new Date().toISOString()})),{onConflict:"codice",ignoreDuplicates:true})
+        if(error)throw error
+      }
+      alert("Importazione completata. Ricontrolla il listino prima di archiviare il carrello.")
+    }catch(error){alert("Importazione interrotta; ricontrolla il listino prima di riprovare: "+error.message)}
+    finally{setLavoroImport(false);setVerificaImport(null)}
+  }
   const carrelliFiltrati = carrelli.filter(c => {
     const nomeCarrello = c.nome || c.nome_carrello || ""
 
@@ -2075,7 +2135,7 @@ export default function CarrelliPage() {
   const nomeCarrelloScelto = ricercaNomeCarrello.trim().toLowerCase()
 
   const carrelliConNomeScelto = nomeCarrelloScelto
-    ? carrelli.filter(c =>
+    ? carrelliMateriali.filter(c =>
         String(c.nome || c.nome_carrello || "").trim().toLowerCase() === nomeCarrelloScelto
       )
     : []
@@ -2113,7 +2173,7 @@ export default function CarrelliPage() {
   const testoSuggerimentoNome = ricercaNomeCarrello.trim().toLowerCase()
   const suggerimentiNomeCarrello = testoSuggerimentoNome
     ? Array.from(new Set(
-        carrelli
+        carrelliMateriali
           .filter(c =>
             !ricercaInsieme.trim() ||
             String(c.insieme_carrello || "").toLowerCase().includes(ricercaInsieme.trim().toLowerCase())
@@ -2126,14 +2186,14 @@ export default function CarrelliPage() {
 
   const testoSuggerimentoFornitore = ricercaInsieme.trim().toLowerCase()
   const tuttiFornitori = Array.from(new Set(
-    carrelli
+    carrelliMateriali
       .map(c => String(c.insieme_carrello || "").trim())
       .filter(Boolean)
   )).sort((a, b) => a.localeCompare(b, "it"))
 
   const fornitoriCompatibiliConNome = ricercaNomeCarrello.trim()
     ? Array.from(new Set(
-        carrelli
+        carrelliMateriali
           .filter(c => String(c.nome || c.nome_carrello || "").toLowerCase().includes(ricercaNomeCarrello.trim().toLowerCase()))
           .map(c => String(c.insieme_carrello || "").trim())
           .filter(Boolean)
@@ -2158,7 +2218,7 @@ export default function CarrelliPage() {
 
   const carrelliDelFornitore = fornitoreEffettivo
     ? Array.from(new Set(
-        carrelli
+        carrelliMateriali
           .filter(c => String(c.insieme_carrello || "").trim().toLowerCase() === fornitoreEffettivo.toLowerCase())
           .map(c => String(c.nome || c.nome_carrello || "").trim())
           .filter(Boolean)
@@ -2188,6 +2248,29 @@ export default function CarrelliPage() {
   return (
     <div style={isMobile ? { padding: 8, width: "100%", boxSizing: "border-box", overflowX: "hidden" } : { padding: 20 }}>
       <h2>🛒 Carrelli</h2>
+      {!interventoIdDaUrl && <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:12}}>
+        {[["materiali","🛒 Carrelli materiali"],["importazione","📥 Carrelli importazione"],["archivio","Archivio importazioni"]].map(([valore,titolo])=><button key={valore} disabled={caricandoCSV||lavoroImport} onClick={()=>{azzeraRicercaCarrelli();setCategoriaVista(valore);setVerificaImport(null);setFiltroImport("")}} style={{padding:"12px 16px",fontWeight:700,border:"1px solid #ccc",borderRadius:8,background:categoriaVista===valore?"#0d6efd":"white",color:categoriaVista===valore?"white":"#222"}}>{titolo} ({carrelli.filter(c=>categoriaCarrello(c)===valore).length})</button>)}
+      </div>}
+      {categoriaVista !== "materiali" && <div style={{border:"1px solid #e8ad66",borderRadius:10,padding:12,marginBottom:12,background:"#fffaf0"}}>
+        <h3>{categoriaVista==="archivio"?"Importazioni archiviate":"Nuovi materiali acquistati"}</h3>
+        <p>Importa un CSV del fornitore, controlla i codici e aggiungi al listino solo quelli mancanti. Il carrello resta separato dalla ricerca materiali.</p>
+        <input placeholder="Cerca per nome carrello" value={filtroImport} onChange={e=>setFiltroImport(e.target.value)} style={{width:"100%",boxSizing:"border-box",padding:10}}/>
+        {carrelli.filter(c=>categoriaCarrello(c)===categoriaVista && String(c.nome_carrello||c.nome||"").toLowerCase().includes(filtroImport.toLowerCase())).map(c=><div key={c.id} style={{padding:12,borderBottom:"1px solid #ddd"}}>
+          <b>{c.nome_carrello||c.nome}</b><div style={{fontSize:12}}>{c.data?.slice(0,10)} {c.insieme_carrello||""}</div>
+          <div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:8}}>
+            <button disabled={lavoroImport} onClick={()=>controllaListino(c)}>Controlla listino</button>
+            <button disabled={lavoroImport} onClick={()=>cambiaCategoria(c,"materiali")}>Sposta nei materiali</button>
+            <button disabled={lavoroImport} onClick={()=>cambiaCategoria(c,categoriaVista==="archivio"?"importazione":"archivio")}>{categoriaVista==="archivio"?"Riapri":"Archivia"}</button>
+          </div>
+          {verificaImport?.id===c.id && <div style={{marginTop:10}}>
+            <b>{verificaImport.righe.filter(r=>!r.presente).length} nuovi codici · {verificaImport.righe.filter(r=>r.presente).length} già presenti</b>
+            {verificaImport.nonValidi>0&&<p>{verificaImport.nonValidi} righe senza codice o descrizione escluse</p>}
+            {verificaImport.righe.map(r=><div key={r.codice} style={{padding:6,color:r.presente?"#146c43":"#9a4f00",borderBottom:"1px solid #eee"}}>{r.presente?"✓ Già presente":"＋ Nuovo"} · {r.codice} — {r.descrizione}</div>)}
+            {categoriaVista==="importazione"&&<button disabled={lavoroImport||!verificaImport.righe.some(r=>!r.presente)} onClick={()=>aggiungiAlListino(c)} style={{marginTop:10,padding:10,background:"#198754",color:"white",border:0,borderRadius:6}}>Aggiungi nuovi articoli al listino</button>}
+          </div>}
+        </div>)}
+        {lavoroImport&&<p>Operazione in corso…</p>}
+      </div>}
       <button style={{padding:"10px 14px",borderRadius:8,border:"1px solid #1976d2",background:"#e7f1ff",color:"#084298",marginBottom:12}} onClick={()=>navigate("/archivio-materiali")}>🔎 Archivio e creazione carrelli automatici</button>
 
       {interventoIdDaUrl && (
@@ -2244,7 +2327,9 @@ export default function CarrelliPage() {
         </button>
       )}
 
+      <div style={{display:categoriaVista==="archivio"?"none":"block"}}><b>{categoriaVista==="importazione"?"Importa CSV nuovi acquisti":"Importa CSV carrello materiali"}</b></div>
       <input
+        hidden={categoriaVista==="archivio"}
         type="file"
         accept=".csv"
         disabled={caricandoCSV}
@@ -2261,6 +2346,7 @@ export default function CarrelliPage() {
       )}
 
       <div style={{
+        display: categoriaVista==="materiali" ? "block" : "none",
         marginTop: 18,
         padding: 12,
         border: "1px solid #0d6efd",
@@ -2627,6 +2713,7 @@ export default function CarrelliPage() {
       </div>
 
       <div style={{
+        display: categoriaVista==="materiali" ? "block" : "none",
         marginTop: 20,
         padding: 14,
         border: "2px solid #0d6efd",
@@ -3390,6 +3477,7 @@ export default function CarrelliPage() {
           }}
         >
           <h3 style={{ marginTop: 0 }}>📦 Righe carrello</h3>
+          {!interventoIdDaUrl && <button onClick={()=>cambiaCategoria(selected,categoriaCarrello(selected)==="materiali"?"importazione":"materiali")} style={{marginBottom:12,padding:10}}> {categoriaCarrello(selected)==="materiali"?"Sposta nei carrelli importazione":"Sposta nei carrelli materiali"}</button>}
 
           <div style={{
             background: "#fff3cd",

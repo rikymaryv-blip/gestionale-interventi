@@ -7,6 +7,7 @@ import ListinoPage from "./pages/ListinoPage"
 import ArchivioMaterialiPage from "./pages/ArchivioMaterialiPage"
 import BollettinoPage from "./pages/BollettinoPage"
 import CalendarMonth from "./components/calendar/CalendarMonth"
+import QuadriStudio from "./pages/QuadriStudio"
 import ClientiPage from "./pages/ClientiPage"
 import FatturePage from "./pages/FatturePage"
 import StoricoFatturePage from "./pages/StoricoFatturePage"
@@ -168,12 +169,8 @@ function Menu() {
         {capitolo("calendario", "Calendario", "📅")}
         {capitolo("interventi", "Interventi", "🧾")}
         {capitolo("punti_luce", "Punti Luce", "💡")}
-        <a
-          href="https://quadri-220v-studio-riccardo.riky-maryv.chatgpt.site"
-          style={{ ...menuBtn, display: "inline-flex", alignItems: "center", color: "black", fontWeight: "bold", textDecoration: "none" }}
-        >
-          ⚡ Quadri 220V
-        </a>
+        {btn("/quadri", "Quadri 220V", "⚡")}
+
         {capitolo("anagrafiche", "Anagrafiche", "👤")}
         {capitolo("materiali", "Materiali", "📦", true)}
         {capitolo("fatturazione", "Fatturazione", "💰", true)}
@@ -199,6 +196,7 @@ export default function App() {
       >
         <Routes>
           <Route path="/" element={<CalendarMonth />} />
+          <Route path="/quadri" element={<QuadriStudio />} />
           <Route path="/interventi" element={<InterventiPage />} />
           <Route path="/punti-luce" element={<PuntiLucePage />} />
           <Route path="/punti-luce-note-clienti" element={<PuntiLuceNoteClientiPage />} />

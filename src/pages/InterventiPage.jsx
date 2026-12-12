@@ -15,14 +15,14 @@ function leggiUltimiOperatori(){
 function memorizzaUltimiOperatori(operatori){
   try{window.localStorage.setItem(CHIAVE_ULTIMI_OPERATORI,JSON.stringify([...new Set(operatori.map(o=>o.operatore_id).filter(Boolean))]))}catch{}
 }
-export default function InterventiPage() {
+export default function InterventiPage({incorporato=false, interventoId=null, dataIniziale=null, onChiudi, onAggiornato} = {}) {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const [isMobile, setIsMobile] = useState(() =>
-    typeof window !== "undefined" ? window.innerWidth <= 700 : false
+    incorporato || (typeof window !== "undefined" ? window.innerWidth <= 700 : false)
   )
-  const editIdDaUrl = searchParams.get("edit_id")
-  const dataDaUrl = searchParams.get("data")
+  const editIdDaUrl = incorporato ? interventoId : searchParams.get("edit_id")
+  const dataDaUrl = incorporato ? dataIniziale : searchParams.get("data")
 
   const [clienti, setClienti] = useState([])
   const [cantieri, setCantieri] = useState([])
@@ -32,6 +32,7 @@ export default function InterventiPage() {
 
   const [editingId, setEditingId] = useState(null)
   const [saving, setSaving] = useState(false)
+  const [archiviatoCorrente,setArchiviatoCorrente] = useState(false)
   const [aperturaAutomaticaFatta, setAperturaAutomaticaFatta] = useState(false)
   const [clienteEvidenziato, setClienteEvidenziato] = useState(0)
   const [operatoriRicerca, setOperatoriRicerca] = useState([])
@@ -756,7 +757,7 @@ export default function InterventiPage() {
   }
 
   useEffect(() => {
-    const aggiornaMobile = () => setIsMobile(window.innerWidth <= 700)
+    const aggiornaMobile = () => setIsMobile(incorporato || window.innerWidth <= 700)
     aggiornaMobile()
     window.addEventListener("resize", aggiornaMobile)
     return () => window.removeEventListener("resize", aggiornaMobile)
@@ -764,8 +765,9 @@ export default function InterventiPage() {
 
   useEffect(() => {
     loadAll()
-    caricaInterventi()
+    if(!incorporato) caricaInterventi()
     caricaPreferiti()
+    return () => {voceAttivaRef.current=false;try{recognitionRef.current?.abort()}catch{}}
   }, [])
 
   useEffect(() => {
@@ -1796,6 +1798,7 @@ export default function InterventiPage() {
         }))
       }
 
+      if(incorporato)onAggiornato?.()
       setMaterialiSelezionati([])
       setShowPreferitiMat(false)
       setShowAltroMat(false)
@@ -2453,6 +2456,7 @@ export default function InterventiPage() {
     setShowPreferitiMat(false)
     setInterventoAppenaSalvato(false)
 
+    if (incorporato) {return}
     if (dataDaUrl) {
       navigate(`/interventi?data=${dataDaUrl}`)
     } else {
@@ -2470,6 +2474,7 @@ export default function InterventiPage() {
     if (!i?.id) return
 
     setEditingId(i.id)
+    setArchiviatoCorrente(Boolean(i.archiviato))
 
     const { data: ops, error: opsError } = await supabase
       .from("ore_operatori")
@@ -2565,6 +2570,7 @@ export default function InterventiPage() {
       return
     }
 
+    if(incorporato){onAggiornato?.();onChiudi?.();return}
     if (editingId === i.id) {
       nuovoIntervento()
     }
@@ -2593,6 +2599,7 @@ export default function InterventiPage() {
     }
 
     alert("✅ Intervento eliminato")
+    if(incorporato){onAggiornato?.();onChiudi?.();return}
     caricaInterventi()
   }
 
@@ -2644,7 +2651,7 @@ export default function InterventiPage() {
     }, 80)
   }
 
-  async function salva() {
+  async function salva(chiudiDopo = false) {
     if (saving) return
 
     if (!form.cliente_id) {
@@ -2685,7 +2692,7 @@ export default function InterventiPage() {
             cantiere_id: form.cantiere_id || null,
             data: form.data,
             descrizione: form.descrizione.trim(),
-            archiviato: false,
+            archiviato: incorporato ? archiviatoCorrente : false,
           })
           .eq("id", editingId)
 
@@ -2767,11 +2774,12 @@ export default function InterventiPage() {
       setInterventoAppenaSalvato(true)
 
       // Aggiorna l'URL senza riaprire l'intervento e senza tornare in cima alla pagina.
-      if (typeof window !== "undefined") {
+      if (!incorporato && typeof window !== "undefined") {
         window.history.replaceState({}, "", `/interventi?edit_id=${int.id}`)
       }
 
-      caricaInterventi()
+      if(incorporato){onAggiornato?.(form.data);if(chiudiDopo===true){onChiudi?.();return}}
+      else caricaInterventi()
 
       setTimeout(() => {
         materialiSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
@@ -2787,7 +2795,8 @@ export default function InterventiPage() {
   return (
     <>
       <div style={isMobile ? pageMobile : page}>
-      <h2 style={isMobile ? { marginTop: 0, fontSize: 22 } : { marginTop: 0 }}>Interventi</h2>
+      {!incorporato && <h2 style={isMobile ? { marginTop: 0, fontSize: 22 } : { marginTop: 0 }}>Interventi</h2>}
+      {incorporato && <div style={{position:"sticky",top:0,zIndex:15,background:"white",borderBottom:"1px solid #ddd",padding:"10px 0",display:"flex",flexWrap:"wrap",alignItems:"center",gap:8,marginBottom:10}}><b style={{flex:1,minWidth:160}}>{editingId?"Modifica intervento":"Nuovo intervento"} · {dayjs(form.data).format("DD/MM/YYYY")}</b><button type="button" disabled={saving||inserendoMateriali} onClick={()=>salva(true)} style={{...secondaryButton,background:"#198754",color:"white"}}>💾 Salva e chiudi</button><button type="button" disabled={saving||inserendoMateriali} onClick={()=>{if(window.confirm("Chiudere l’intervento? Le modifiche non salvate andranno perse."))onChiudi?.()}} style={secondaryButton}>✕ Chiudi</button></div>}
 
       <div style={isMobile ? layoutMobile : layout}>
         <div style={mainColumn}>
@@ -3949,7 +3958,7 @@ export default function InterventiPage() {
             })}
           </div>
 
-          <div style={isMobile ? sectionMobile : section}>
+          {!incorporato && <div style={isMobile ? sectionMobile : section}>
             <h3 style={sectionTitle}>📋 Interventi salvati</h3>
 
             {interventi.length === 0 && (
@@ -4021,10 +4030,11 @@ export default function InterventiPage() {
                 </div>
               </div>
             ))}
-          </div>
+          </div>}
+          {incorporato && <div style={{display:"flex",flexWrap:"wrap",gap:8,padding:"12px 0"}}><button type="button" disabled={saving||inserendoMateriali} onClick={()=>salva(true)} style={{...secondaryButton,background:"#198754",color:"white",flex:1}}>💾 Salva e chiudi</button>{editingId && <><button type="button" disabled={saving||inserendoMateriali||archiviatoCorrente} onClick={()=>archiviaIntervento({id:editingId})} style={secondaryButton}>📦 {archiviatoCorrente?"Archiviato":"Archivia"}</button><button type="button" disabled={saving||inserendoMateriali} onClick={()=>eliminaIntervento({id:editingId})} style={dangerSmall}>🗑 Elimina</button></>}</div>}
         </div>
 
-        <div style={isMobile ? sideColumnMobile : sideColumn}>
+        {!incorporato && <div style={isMobile ? sideColumnMobile : sideColumn}>
           <h3 style={{ marginTop: 0 }}>Comandi</h3>
 
           <button
@@ -4083,11 +4093,11 @@ export default function InterventiPage() {
               bolla, carrello o preferiti.
             </div>
           )}
-        </div>
+        </div>}
       </div>
     </div>
       {editingId && showPreferitiMat && materialiSelezionati.length > 0 && (
-        <div style={barraMaterialiFissa}>
+        <div style={incorporato?{...barraMaterialiFissa,position:"sticky",bottom:0,left:"auto",right:"auto",zIndex:25}:barraMaterialiFissa}>
           <div style={barraMaterialiInfo}>
             <b>✅ {materialiSelezionati.length} selezionati</b>
             <span style={barraMaterialiSub}>

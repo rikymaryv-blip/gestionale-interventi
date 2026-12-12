@@ -65,6 +65,9 @@ export default function InterventiPage() {
   const [carrelloRicercaApertoId, setCarrelloRicercaApertoId] = useState(null)
   const [tipoCarrelliRicerca, setTipoCarrelliRicerca] = useState("fisso")
   const richiestaCarrelliRef = useRef(0)
+  const [carrelliRecenti,setCarrelliRecenti] = useState([])
+  const [recentiLoading,setRecentiLoading] = useState(false)
+  const [recentiErrore,setRecentiErrore] = useState("")
   const [fornitoriRicerca, setFornitoriRicerca] = useState([])
   const [fornitoreRicercaSelezionato, setFornitoreRicercaSelezionato] = useState("")
   const [categorieFornitore, setCategorieFornitore] = useState([])
@@ -1073,6 +1076,43 @@ export default function InterventiPage() {
       )
   }
 
+  async function caricaCarrelliRecenti(categoria = tipoCarrelliRicerca) {
+    const richiesta = ++richiestaCarrelliRef.current
+    setRecentiLoading(true)
+    setRecentiErrore("")
+    setCarrelliRecenti([])
+    try {
+      const risultati = []
+      for(let offset=0;risultati.length<10;offset+=500){
+        const {data,error} = await supabase.from("bolle_acquisto").select("id,data,nome,nome_carrello,descrizione_ricerca,insieme_carrello").eq("tipo","carrello").order("data",{ascending:false,nullsFirst:false}).order("id",{ascending:false}).range(offset,offset+499)
+        if(richiesta!==richiestaCarrelliRef.current)return
+        if(error)throw error
+        risultati.push(...(data||[]).filter(f=>tipoCarrelloRicerca(f)===categoria))
+        if(!data||data.length<500)break
+      }
+      setCarrelliRecenti(risultati.slice(0,10))
+    }catch(error){if(richiesta===richiestaCarrelliRef.current)setRecentiErrore(error.message||"Errore caricamento")}
+    finally{if(richiesta===richiestaCarrelliRef.current)setRecentiLoading(false)}
+  }
+  async function apriCarrelloRecente(fonte) {
+    const richiesta=++richiestaCarrelliRef.current
+    setRecentiLoading(true)
+    setRecentiErrore("")
+    try{
+      const materiali=[]
+      for(let offset=0;;offset+=500){
+        const {data,error}=await supabase.from("bolle_righe").select("id,codice,descrizione,quantita,prezzo").eq("bolla_id",fonte.id).order("ordine",{ascending:true}).order("id",{ascending:true}).range(offset,offset+499)
+        if(richiesta!==richiestaCarrelliRef.current)return
+        if(error)throw error
+        materiali.push(...(data||[]))
+        if(!data||data.length<500)break
+      }
+      setPreferiti([{id:fonte.id,tipo:"carrello",data:fonte.data,nome_carrello:fonte.nome_carrello||fonte.nome,fornitore:fonte.insieme_carrello,materiali:materiali.filter(r=>r.codice||r.descrizione)}])
+      setCarrelloRicercaApertoId(fonte.id)
+    }catch(error){if(richiesta===richiestaCarrelliRef.current)setRecentiErrore(error.message||"Errore apertura carrello")}
+    finally{if(richiesta===richiestaCarrelliRef.current)setRecentiLoading(false)}
+  }
+
   async function cercaMaterialiUnificata(testo, categoria = tipoCarrelliRicerca) {
     const richiesta = ++richiestaCarrelliRef.current
     const q = String(testo || "").trim()
@@ -1208,9 +1248,12 @@ export default function InterventiPage() {
       setCategorieFornitore([])
       setCategoriaFornitoreSelezionata("")
       setCarrelloRicercaApertoId(null)
-      return
+      setPreferitiLoading(false)
+      void caricaCarrelliRecenti(tipoCarrelliRicerca)
+      return () => {++richiestaCarrelliRef.current}
     }
 
+    setRecentiLoading(false)
     const timer = setTimeout(() => {
       void cercaMaterialiUnificata(testo)
     }, 250)
@@ -1225,7 +1268,6 @@ export default function InterventiPage() {
       if (tipo === "descrizione" || tipo === "cerca") {
         const data = await leggiTuttiPreferiti()
         setPreferitiDescrizione(data || [])
-        if (tipo === "cerca") setPreferiti([])
         return
       }
 
@@ -3384,10 +3426,12 @@ export default function InterventiPage() {
                       <div style={descrizioneFiltriTitolo}>🔎 Cerca materiali</div>
                       <div role="group" aria-label="Tipo carrelli" style={{display:"flex",gap:8,flexWrap:"wrap",margin:"10px 0"}}>
                         {[["fisso","🛒 Carrelli fissi"],["cliente","👤 Carrelli cliente"]].map(([tipo,label])=><button type="button" key={tipo} aria-pressed={tipoCarrelliRicerca===tipo} onClick={()=>{
-                          if(tipo===tipoCarrelliRicerca)return
+                          if(tipo===tipoCarrelliRicerca && !searchMat && !carrelloRicercaApertoId){void caricaCarrelliRecenti(tipo);return}
                           ++richiestaCarrelliRef.current
                           setPreferiti([]);setFornitoriRicerca([]);setFornitoreRicercaSelezionato("");setCategorieFornitore([]);setCategoriaFornitoreSelezionata("");setCarrelloRicercaApertoId(null)
-                          setPreferitiLoading(String(searchMat||"").trim().length>=2)
+                          setCarrelliRecenti([]);setRecentiLoading(true);setPreferitiLoading(false)
+                          if(tipo===tipoCarrelliRicerca && !searchMat)void caricaCarrelliRecenti(tipo)
+                          setSearchMat("")
                           setTipoCarrelliRicerca(tipo)
                         }} style={{flex:"1 1 145px",padding:"12px 10px",borderRadius:8,border:"1px solid "+(tipo==="fisso"?"#0d6efd":"#b45309"),background:tipoCarrelliRicerca===tipo?(tipo==="fisso"?"#0d6efd":"#b45309"):"white",color:tipoCarrelliRicerca===tipo?"white":(tipo==="fisso"?"#084298":"#92400e"),fontWeight:800,cursor:"pointer"}}>{label}</button>)}
                       </div>
@@ -3403,8 +3447,18 @@ export default function InterventiPage() {
                       />
                     </div>
 
-                    {String(searchMat || "").trim().length < 2 && (
-                      <div style={emptyBox}>Scrivi almeno 2 caratteri per iniziare la ricerca.</div>
+                    {String(searchMat || "").trim().length < 2 && !carrelloRicercaApertoId && (
+                      <div style={{marginTop:12,padding:12,border:"1px solid #d8dee8",borderRadius:10,background:"white"}}>
+                        <div style={{fontWeight:800,fontSize:18,marginBottom:8}}>🕒 Ultimi carrelli {tipoCarrelliRicerca==="fisso"?"fissi":"cliente"}</div>
+                        <div style={{fontSize:12,color:"#666",marginBottom:10}}>Ultimi 10 per data di inserimento · tocca per aprire i materiali</div>
+                        {recentiLoading && <div style={emptyBox}>Caricamento...</div>}
+                        {recentiErrore && <div style={{color:"#b42318"}}>{recentiErrore} <button type="button" onClick={()=>caricaCarrelliRecenti()}>Riprova</button></div>}
+                        {!recentiLoading&&!recentiErrore&&!carrelliRecenti.length&&<div style={emptyBox}>Nessun carrello di questa tipologia.</div>}
+                        {carrelliRecenti.map(c=><button type="button" key={c.id} disabled={recentiLoading} onClick={()=>apriCarrelloRecente(c)} style={{width:"100%",textAlign:"left",background:"white",border:"1px solid #d8dee8",borderRadius:8,padding:"11px 12px",marginBottom:7,cursor:"pointer"}}>
+                          <div style={{fontWeight:800,fontSize:16}}>{c.nome_carrello||c.nome||"Carrello"}</div>
+                          <div style={{fontSize:13,color:"#666",marginTop:4}}>{c.data?dayjs(c.data).format("DD/MM/YYYY"):"Data non disponibile"}{c.insieme_carrello?" · "+c.insieme_carrello:""}</div>
+                        </button>)}
+                      </div>
                     )}
 
                     {String(searchMat || "").trim().length >= 2 && !carrelloRicercaApertoId && !fornitoreRicercaSelezionato && fornitoriRicerca.length > 0 && (
@@ -3650,7 +3704,7 @@ export default function InterventiPage() {
                       </div>
                     )}
 
-                    {String(searchMat || "").trim().length >= 2 && carrelloRicercaApertoId && (() => {
+                    {carrelloRicercaApertoId && (() => {
                       const gruppo = preferiti.find(
                         (g) => String(g.id) === String(carrelloRicercaApertoId)
                       )
@@ -3726,6 +3780,7 @@ export default function InterventiPage() {
                           </div>
 
                           <div style={preferitiFonteLista}>
+                            {!gruppo.materiali.length && <div style={emptyBox}>Nessun materiale nel carrello.</div>}
                             {gruppo.materiali.map((p) => (
                               <button
                                 type="button"

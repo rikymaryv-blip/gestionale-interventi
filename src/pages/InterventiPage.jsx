@@ -5,6 +5,16 @@ import { useNavigate, useSearchParams } from "react-router-dom"
 
 const tipoCarrelloRicerca = fonte => /^\[220V:(CLIENTE|IMPORTAZIONE|IMPORTATA)\] /.test(String(fonte?.descrizione_ricerca || "")) ? "cliente" : "fisso"
 const promemoriaCarrelloRicerca = fonte => String(fonte?.descrizione_ricerca || "").replace(/^\[220V:(CLIENTE|IMPORTAZIONE|IMPORTATA)\] /, "")
+const CHIAVE_ULTIMI_OPERATORI = "220v.ultimiOperatori.v1"
+function leggiUltimiOperatori(){
+  try{
+    const ids=JSON.parse(window.localStorage.getItem(CHIAVE_ULTIMI_OPERATORI)||"[]")
+    return Array.isArray(ids)?[...new Set(ids.filter(id=>typeof id==="string"||typeof id==="number"))].filter(Boolean).map(operatore_id=>({operatore_id,ore:""})):[]
+  }catch{return []}
+}
+function memorizzaUltimiOperatori(operatori){
+  try{window.localStorage.setItem(CHIAVE_ULTIMI_OPERATORI,JSON.stringify([...new Set(operatori.map(o=>o.operatore_id).filter(Boolean))]))}catch{}
+}
 export default function InterventiPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -92,7 +102,7 @@ export default function InterventiPage() {
     materiali: [],
   }
 
-  const [form, setForm] = useState(formVuoto)
+  const [form, setForm] = useState(() => ({...formVuoto, operatori:editIdDaUrl?[]:leggiUltimiOperatori()}))
 
   // --- MODALITÀ VOCALE: Cliente -> Cantiere -> Descrizione -> Operatori -> Ore ---
   const [voceSupportata, setVoceSupportata] = useState(true)
@@ -210,7 +220,7 @@ export default function InterventiPage() {
   function preparaOperatoreVoce(index = null) {
     let target = index
     if (target == null) {
-      const esistenteVuoto = formRef.current.operatori.findIndex((op) => !op.operatore_id)
+      const esistenteVuoto = formRef.current.operatori.findIndex((op) => !op.operatore_id || !(Number(op.ore)>0))
       target = esistenteVuoto >= 0 ? esistenteVuoto : formRef.current.operatori.length
     }
 
@@ -240,7 +250,9 @@ export default function InterventiPage() {
     voceOperatoreIndexRef.current = target
     setVoceOperatoreIndex(target)
     impostaPassoVoce("operatore")
-    setVoceMessaggio('Pronuncia il nome dell’operatore, oppure dì “SALVA” se hai finito. Quando compare quello giusto, dì “OK”.')
+    const giaScelto=formRef.current.operatori[target]?.operatore_id
+    const nome=giaScelto?nomeOperatoreDaId(giaScelto):""
+    setVoceMessaggio(nome?`Operatore ${nome} già selezionato. Dì “OK” per confermare, oppure pronuncia un altro nome.`:'Pronuncia il nome dell’operatore, oppure dì “SALVA” se hai finito. Quando compare quello giusto, dì “OK”.')
   }
 
   function impostaPassoVoce(passo) {
@@ -623,8 +635,7 @@ export default function InterventiPage() {
         }
 
         // OK sulle ore: apriamo subito la riga del prossimo operatore.
-        preparaOperatoreVoce(formRef.current.operatori.length)
-        setVoceMessaggio(`Ore ${oreAttuali} confermate. Pronuncia il prossimo operatore oppure dì “SALVA”.`)
+        preparaOperatoreVoce()
         return
       }
 
@@ -794,6 +805,10 @@ export default function InterventiPage() {
 
     setClienti(cli || [])
     setOperatoriDB(op || [])
+    if(!opError && !editIdDaUrl && !editingId){
+      const validi=new Set((op||[]).map(o=>String(o.id)))
+      setForm(prev=>({...prev,operatori:prev.operatori.filter(o=>!o.operatore_id||validi.has(String(o.operatore_id)))}))
+    }
   }
 
   async function leggiTuttiPreferiti() {
@@ -1982,6 +1997,11 @@ export default function InterventiPage() {
   }
 
   function vaiAgliOperatori() {
+    const primaOraVuota = form.operatori.findIndex(op=>op.operatore_id && !(Number(op.ore)>0))
+    if(primaOraVuota>=0){
+      setTimeout(()=>oreInputRefs.current[primaOraVuota]?.focus(),100)
+      return
+    }
     const primoVuoto = form.operatori.findIndex((op) => !op.operatore_id)
 
     if (primoVuoto >= 0) {
@@ -2176,7 +2196,11 @@ export default function InterventiPage() {
     const ore = Number(form.operatori[index]?.ore || 0)
 
     if (ore > 0) {
-      aggiungiOperatore(true)
+      const prossimo=form.operatori.findIndex((op,i)=>i>index && (!op.operatore_id || !(Number(op.ore)>0)))
+      if(prossimo>=0){
+        if(form.operatori[prossimo].operatore_id)oreInputRefs.current[prossimo]?.focus()
+        else operatoreInputRefs.current[prossimo]?.focus()
+      }else aggiungiOperatore(true)
     } else {
       salvaButtonRef.current?.focus()
     }
@@ -2402,6 +2426,8 @@ export default function InterventiPage() {
       if (!conferma) return
     }
 
+    const validi=new Set(operatoriDB.map(o=>String(o.id)))
+    const ultimi=leggiUltimiOperatori().filter(o=>!operatoriDB.length||validi.has(String(o.operatore_id)))
     setEditingId(null)
     setAperturaAutomaticaFatta(false)
     setForm({
@@ -2410,7 +2436,7 @@ export default function InterventiPage() {
       cantiere_id: "",
       data: dataDaUrl || dayjs().format("YYYY-MM-DD"),
       descrizione: "",
-      operatori: [],
+      operatori: ultimi,
       materiali: [],
     })
     setCantieri([])
@@ -2736,6 +2762,7 @@ export default function InterventiPage() {
         }
       }
 
+      memorizzaUltimiOperatori(ops)
       setEditingId(int.id)
       setInterventoAppenaSalvato(true)
 

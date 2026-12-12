@@ -3,6 +3,8 @@ import { supabase } from "../supabaseClient"
 import dayjs from "dayjs"
 import { useNavigate, useSearchParams } from "react-router-dom"
 
+const tipoCarrelloRicerca = fonte => /^\[220V:(CLIENTE|IMPORTAZIONE|IMPORTATA)\] /.test(String(fonte?.descrizione_ricerca || "")) ? "cliente" : "fisso"
+const promemoriaCarrelloRicerca = fonte => String(fonte?.descrizione_ricerca || "").replace(/^\[220V:(CLIENTE|IMPORTAZIONE|IMPORTATA)\] /, "")
 export default function InterventiPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -61,6 +63,8 @@ export default function InterventiPage() {
   const [materialiSelezionati, setMaterialiSelezionati] = useState([])
   const [inserendoMateriali, setInserendoMateriali] = useState(false)
   const [carrelloRicercaApertoId, setCarrelloRicercaApertoId] = useState(null)
+  const [tipoCarrelliRicerca, setTipoCarrelliRicerca] = useState("fisso")
+  const richiestaCarrelliRef = useRef(0)
   const [fornitoriRicerca, setFornitoriRicerca] = useState([])
   const [fornitoreRicercaSelezionato, setFornitoreRicercaSelezionato] = useState("")
   const [categorieFornitore, setCategorieFornitore] = useState([])
@@ -978,14 +982,13 @@ export default function InterventiPage() {
     }
   }
 
-  async function cercaFontiGlobali(testo, tipo) {
+  async function cercaFontiGlobali(testo, tipo, categoria = tipoCarrelliRicerca) {
     const q = String(testo || "").trim()
     if (!q) return []
 
     let query = supabase
       .from("bolle_acquisto")
       .select("id, data, tipo, nome, nome_carrello, numero_ddt, numero_ordine, creatore_carrello, descrizione_ricerca, insieme_carrello")
-      .limit(50)
 
     if (tipo === "carrelli") {
       query = query.eq("tipo", "carrello")
@@ -1007,14 +1010,20 @@ export default function InterventiPage() {
       ].join(",")
     )
 
-    const { data, error } = await query
-
-    if (error) {
-      console.error(error)
-      return []
+    if (tipo !== "carrelli") {
+      const {data,error} = await query.limit(50)
+      if(error){console.error(error);return []}
+      return data||[]
     }
-
-    return data || []
+    const risultati=[]
+    // Filtra prima del limite di 50 risultati, anche se le tipologie sono mescolate.
+    for(let offset=0;risultati.length<50;offset+=500){
+      const {data,error}=await query.order("id",{ascending:true}).range(offset,offset+499)
+      if(error) throw error
+      risultati.push(...(data||[]).filter(fonte=>tipoCarrelloRicerca(fonte)===categoria))
+      if(!data||data.length<500)break
+    }
+    return risultati.slice(0,50)
   }
 
   async function costruisciGruppiCarrelli(fonti) {
@@ -1052,7 +1061,7 @@ export default function InterventiPage() {
         fornitore: String(fonte.insieme_carrello || "").trim(),
         categoria: String(fonte.categoria_carrello || "").trim(),
         descrizione_fonte: String(
-          fonte.descrizione_ricerca || fonte.nome_carrello || fonte.nome || ""
+          promemoriaCarrelloRicerca(fonte) || fonte.nome_carrello || fonte.nome || ""
         ).trim(),
         materiali: (righePerFonte.get(String(fonte.id)) || []).filter(
           (r) => r.codice || r.descrizione
@@ -1064,7 +1073,8 @@ export default function InterventiPage() {
       )
   }
 
-  async function cercaMaterialiUnificata(testo) {
+  async function cercaMaterialiUnificata(testo, categoria = tipoCarrelliRicerca) {
+    const richiesta = ++richiestaCarrelliRef.current
     const q = String(testo || "").trim()
 
     if (q.length < 2) {
@@ -1083,7 +1093,8 @@ export default function InterventiPage() {
 
     try {
       const parole = q.toLowerCase().split(/\s+/).filter(Boolean)
-      const fonti = await cercaFontiGlobali(q, "carrelli")
+      const fonti = await cercaFontiGlobali(q, "carrelli", categoria)
+      if(richiesta !== richiestaCarrelliRef.current) return
 
       // 1) Individua i fornitori/gruppi che corrispondono alla ricerca.
       const fornitori = Array.from(
@@ -1110,7 +1121,7 @@ export default function InterventiPage() {
         const testoFonte = [
           fonte.nome_carrello,
           fonte.nome,
-          fonte.descrizione_ricerca,
+          promemoriaCarrelloRicerca(fonte),
         ]
           .join(" ")
           .toLowerCase()
@@ -1119,16 +1130,18 @@ export default function InterventiPage() {
       })
 
       const gruppi = await costruisciGruppiCarrelli(fontiFiltrate)
+      if(richiesta !== richiestaCarrelliRef.current) return
       setPreferiti(gruppi)
     } catch (err) {
       console.error(err)
-      alert("Errore ricerca carrelli/fornitori: " + (err?.message || err))
+      if(richiesta === richiestaCarrelliRef.current) alert("Errore ricerca carrelli/fornitori: " + (err?.message || err))
     } finally {
-      setPreferitiLoading(false)
+      if(richiesta === richiestaCarrelliRef.current) setPreferitiLoading(false)
     }
   }
 
   async function apriFornitoreRicerca(nomeFornitore) {
+    const richiesta = ++richiestaCarrelliRef.current
     const nome = String(nomeFornitore || "").trim()
     if (!nome) return
 
@@ -1138,16 +1151,16 @@ export default function InterventiPage() {
     setCarrelloRicercaApertoId(null)
 
     try {
-      const { data, error } = await supabase
-        .from("bolle_acquisto")
-        .select("*")
-        .eq("tipo", "carrello")
-        .ilike("insieme_carrello", nome)
-        .order("nome_carrello", { ascending: true })
-
-      if (error) throw error
-
-      const gruppi = await costruisciGruppiCarrelli(data || [])
+      const fonti = []
+      for(let offset=0;;offset+=500){
+        const {data,error}=await supabase.from("bolle_acquisto").select("*").eq("tipo","carrello").ilike("insieme_carrello",nome).order("nome_carrello",{ascending:true}).order("id",{ascending:true}).range(offset,offset+499)
+        if(error)throw error
+        if(richiesta !== richiestaCarrelliRef.current)return
+        fonti.push(...(data||[]).filter(f=>tipoCarrelloRicerca(f)===tipoCarrelliRicerca))
+        if(!data||data.length<500)break
+      }
+      const gruppi = await costruisciGruppiCarrelli(fonti)
+      if(richiesta !== richiestaCarrelliRef.current)return
       setPreferiti(gruppi)
 
       const categorie = Array.from(
@@ -1159,11 +1172,12 @@ export default function InterventiPage() {
       setCategorieFornitore(categorie)
     } catch (err) {
       console.error(err)
+      if(richiesta !== richiestaCarrelliRef.current)return
       alert("Errore caricamento carrelli del fornitore: " + (err?.message || err))
       setPreferiti([])
       setCategorieFornitore([])
     } finally {
-      setPreferitiLoading(false)
+      if(richiesta === richiestaCarrelliRef.current) setPreferitiLoading(false)
     }
   }
 
@@ -1183,6 +1197,7 @@ export default function InterventiPage() {
   }
 
   useEffect(() => {
+    ++richiestaCarrelliRef.current
     if (!showPreferitiMat || preferitiTipo !== "cerca") return
 
     const testo = String(searchMat || "").trim()
@@ -1200,8 +1215,8 @@ export default function InterventiPage() {
       void cercaMaterialiUnificata(testo)
     }, 250)
 
-    return () => clearTimeout(timer)
-  }, [searchMat, preferitiTipo, showPreferitiMat])
+    return () => {clearTimeout(timer);++richiestaCarrelliRef.current}
+  }, [searchMat, preferitiTipo, showPreferitiMat, tipoCarrelliRicerca])
 
   async function caricaPreferiti(tipo = preferitiTipo, dataDa = preferitiDataDa, dataA = preferitiDataA) {
     setPreferitiLoading(true)
@@ -3366,7 +3381,16 @@ export default function InterventiPage() {
                 {preferitiTipo === "cerca" && (
                   <>
                     <div style={descrizioneFiltriBox}>
-                      <div style={descrizioneFiltriTitolo}>🔎 Cerca contemporaneamente</div>
+                      <div style={descrizioneFiltriTitolo}>🔎 Cerca materiali</div>
+                      <div role="group" aria-label="Tipo carrelli" style={{display:"flex",gap:8,flexWrap:"wrap",margin:"10px 0"}}>
+                        {[["fisso","🛒 Carrelli fissi"],["cliente","👤 Carrelli cliente"]].map(([tipo,label])=><button type="button" key={tipo} aria-pressed={tipoCarrelliRicerca===tipo} onClick={()=>{
+                          if(tipo===tipoCarrelliRicerca)return
+                          ++richiestaCarrelliRef.current
+                          setPreferiti([]);setFornitoriRicerca([]);setFornitoreRicercaSelezionato("");setCategorieFornitore([]);setCategoriaFornitoreSelezionata("");setCarrelloRicercaApertoId(null)
+                          setPreferitiLoading(String(searchMat||"").trim().length>=2)
+                          setTipoCarrelliRicerca(tipo)
+                        }} style={{flex:"1 1 145px",padding:"12px 10px",borderRadius:8,border:"1px solid "+(tipo==="fisso"?"#0d6efd":"#b45309"),background:tipoCarrelliRicerca===tipo?(tipo==="fisso"?"#0d6efd":"#b45309"):"white",color:tipoCarrelliRicerca===tipo?"white":(tipo==="fisso"?"#084298":"#92400e"),fontWeight:800,cursor:"pointer"}}>{label}</button>)}
+                      </div>
                       <div style={descrizioneFiltriSub}>
                         Scrivi codice, descrizione, nome/promemoria del carrello oppure il fornitore. Esempio: CLIPS o INSET.
                       </div>
@@ -3468,7 +3492,7 @@ export default function InterventiPage() {
 
                         <div style={{ border: "1px solid #d8dee8", borderRadius: 10, padding: 12, background: "#fff" }}>
                           <div style={{ fontWeight: 800, fontSize: 18, marginBottom: 10 }}>
-                            🛒 Carrelli ({preferiti.length})
+                            {tipoCarrelliRicerca==="fisso"?"🛒 Carrelli fissi":"👤 Carrelli cliente"} ({preferiti.length})
                           </div>
 
                           {preferitiLoading && <div style={emptyBox}>Ricerca nei carrelli...</div>}

@@ -9,6 +9,7 @@ function graphic(t){return <svg viewBox="0 0 60 100" preserveAspectRatio="none" 
 // Misura il testo effettivo, non il numero di caratteri: il contenitore resta in scala.
 function FittedLabel({text,max=15}){
  const ref=useRef(null)
+ const words=String(text||"").trim().split(/\s+/).filter(Boolean)
  useLayoutEffect(()=>{
    const el=ref.current, parent=el?.parentElement
    if(!el||!parent)return
@@ -16,18 +17,25 @@ function FittedLabel({text,max=15}){
    const fit=()=>{
      if(!alive||!parent.clientWidth||!parent.clientHeight)return
      const cs=getComputedStyle(parent)
-     const w=parent.clientWidth-parseFloat(cs.paddingLeft||0)-parseFloat(cs.paddingRight||0)
-     const h=parent.clientHeight-parseFloat(cs.paddingTop||0)-parseFloat(cs.paddingBottom||0)
+     const w=parent.clientWidth-parseFloat(cs.paddingLeft||0)-parseFloat(cs.paddingRight||0)-0.75
+     const h=parent.clientHeight-parseFloat(cs.paddingTop||0)-parseFloat(cs.paddingBottom||0)-0.75
      if(w<=0||h<=0)return
      el.style.width=w+"px"
-     let lo=1,hi=max
-     for(let i=0;i<14;i++){
+     const tokens=Array.from(el.querySelectorAll("[data-qword]"))
+     let lo=0.1,hi=max
+     const fits=size=>{
+       el.style.fontSize=size+"px"
+       return tokens.every(word=>word.getBoundingClientRect().width<=w) &&
+         el.getBoundingClientRect().height<=h &&
+         el.scrollWidth<=Math.ceil(w)
+     }
+     if(fits(max))lo=max
+     else for(let i=0;i<16;i++){
        const mid=(lo+hi)/2
-       el.style.fontSize=mid+"px"
-       if(el.getBoundingClientRect().height<=h+.05&&el.scrollWidth<=w+.5)lo=mid
+       if(fits(mid))lo=mid
        else hi=mid
      }
-     el.style.fontSize=Math.floor(lo*10)/10+"px"
+     el.style.fontSize=Math.max(.1,Math.floor(lo*100)/100)+"px"
    }
    fit()
    const observer=typeof ResizeObserver!=="undefined"?new ResizeObserver(fit):null
@@ -37,7 +45,7 @@ function FittedLabel({text,max=15}){
    window.addEventListener("afterprint",fit)
    return ()=>{alive=false;observer?.disconnect();window.removeEventListener("beforeprint",fit);window.removeEventListener("afterprint",fit)}
  },[text,max])
- return <span ref={ref} style={{display:"block",flex:"0 0 auto",maxWidth:"100%",textAlign:"center",lineHeight:1.04,whiteSpace:"normal",overflowWrap:"anywhere",wordBreak:"normal",textWrap:"balance",fontSize:max}}>{text}</span>
+ return <span ref={ref} style={{display:"block",flex:"0 0 auto",maxWidth:"100%",textAlign:"center",lineHeight:1.08,whiteSpace:"normal",overflowWrap:"normal",wordBreak:"normal",hyphens:"none",fontSize:max}}>{words.map((word,i)=><React.Fragment key={i}>{i>0?" ":""}<span data-qword="" style={{display:"inline-block",whiteSpace:"nowrap",wordBreak:"normal",overflowWrap:"normal",hyphens:"none"}}>{word}</span></React.Fragment>)}</span>
 }
 export default function QuadriStudio(){
  const [store,setStore]=useState(load),[tab,T]=useState("front"),[sel,S]=useState([]),[active,A]=useState(null),[move,M]=useState(null),[draft,D]=useState(null),[msg,Msg]=useState(""),[undo,U]=useState([]),[hover,H]=useState(null)

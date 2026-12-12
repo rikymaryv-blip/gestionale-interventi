@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
-import { useNavigate } from "react-router-dom"
+import InterventiPage from "../../pages/InterventiPage"
 import dayjs from "dayjs"
 import "dayjs/locale/it"
 import { supabase } from "../../supabaseClient"
@@ -7,7 +7,8 @@ import { supabase } from "../../supabaseClient"
 dayjs.locale("it")
 
 export default function CalendarMonth() {
-  const navigate = useNavigate()
+  const [editor,setEditor] = useState(null)
+  const [revisione,setRevisione] = useState(0)
 
   const [mese, setMese] = useState(() => {
     const meseSalvato = sessionStorage.getItem("calendario_mese")
@@ -50,7 +51,7 @@ export default function CalendarMonth() {
 
   useEffect(() => {
     caricaInterventi()
-  }, [mese])
+  }, [mese,revisione])
 
   useEffect(() => {
     sessionStorage.setItem("calendario_mese", mese.format("YYYY-MM-01"))
@@ -220,11 +221,16 @@ export default function CalendarMonth() {
 
   function nuovoInterventoDalCalendario(data = giornoSelezionato) {
     if (!data) return
-    navigate(`/interventi?data=${data}`)
+    setEditor({data,id:null})
   }
 
   function modificaIntervento(id) {
-    navigate(`/interventi?edit_id=${id}`)
+    setEditor({data:giornoSelezionato,id})
+  }
+
+  function aggiornaDopoIntervento(data) {
+    if(data && data!==giornoSelezionato){setGiornoSelezionato(data);if(!dayjs(data).isSame(mese,"month"))setMese(dayjs(data))}
+    setRevisione(n=>n+1)
   }
 
   function vaiAlGiornoDopo() {
@@ -261,7 +267,7 @@ export default function CalendarMonth() {
     <div style={{ ...page, ...(isMobile ? pageMobile : {}) }}>
       <h1 style={{ ...title, ...(isMobile ? titleMobile : {}) }}>📅 Calendario interventi</h1>
 
-      <div style={{ ...layout, ...(isMobile ? layoutMobile : {}) }}>
+      <div style={{ ...layout, ...(isMobile ? layoutMobile : {}), ...(editor&&!isMobile?{gridTemplateColumns:"minmax(0, 1fr)"}:{}) }}>
         <div style={{ ...calendarPanel, ...(isMobile ? calendarPanelMobile : {}) }}>
           <div style={topBar}>
             <button
@@ -399,6 +405,7 @@ export default function CalendarMonth() {
             </div>
 
             <div style={{ ...headerButtons, ...(isMobile ? headerButtonsMobile : {}) }}>
+              <button onClick={()=>nuovoInterventoDalCalendario()} style={newButton}>➕ Nuovo intervento</button>
               <button onClick={vaiAlGiornoPrima} style={prevDayButton}>
                 ⬅️ Giorno prima
               </button>
@@ -512,6 +519,12 @@ export default function CalendarMonth() {
           )}
         </div>
       </div>
+      {editor && <>
+        <div style={{position:"fixed",inset:0,background:"rgba(15,23,42,.35)",zIndex:1000}}/>
+        <aside role="dialog" aria-modal="true" aria-label="Intervento nel calendario" style={{position:"fixed",top:0,right:0,bottom:0,width:isMobile?"100%":"min(850px, 66vw)",background:"#f7f8fa",boxShadow:"-8px 0 30px #0003",zIndex:1001,overflowY:"auto",overscrollBehavior:"contain",boxSizing:"border-box"}}>
+          <InterventiPage key={editor.id||"nuovo-"+editor.data} incorporato interventoId={editor.id} dataIniziale={editor.data} onChiudi={()=>setEditor(null)} onAggiornato={aggiornaDopoIntervento}/>
+        </aside>
+      </>}
     </div>
   )
 }

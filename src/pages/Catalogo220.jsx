@@ -1,5 +1,5 @@
 import {organize} from './gruppiMateriali'
-import {useEffect,useState,useMemo} from 'react'
+import {useEffect,useState,useMemo,useId} from 'react'
 import {useLocation} from 'react-router-dom'
 import {supabase} from '../supabaseClient'
 
@@ -40,6 +40,16 @@ const money=new Intl.NumberFormat('it-IT',{style:'currency',currency:'EUR',maxim
 const btn={background:'#006851',color:'white',border:0,borderRadius:7,padding:'10px 12px',fontWeight:650,cursor:'pointer',fontSize:14}
 const box={padding:10,border:'1px solid #bbcdd7',borderRadius:7,maxWidth:'100%',boxSizing:'border-box',minWidth:0}
 const words=a=>[a.codice,a.ref,a.personale,a.descrizione,a.produttore,a.tipo,a.serie,a.gruppo].join(' ').toUpperCase()
+const filterText=value=>String(value??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim()
+const matchesFilter=(value,query)=>filterText(query).split(/\s+/).every(word=>filterText(value).includes(word))
+function SearchFilter({label,placeholder,value,onChange,options}){
+ const id=useId()
+ return <div style={{position:'relative',flex:'1 1 210px',minWidth:0}}>
+  <input type="text" list={id} autoComplete="off" aria-label={label} placeholder={placeholder} value={value} onChange={e=>onChange(e.target.value)} style={{...box,width:'100%',paddingRight:value?40:10}}/>
+  {value&&<button type="button" aria-label={'Cancella '+label} onClick={()=>onChange('')} style={{position:'absolute',right:5,top:4,bottom:4,border:0,borderRadius:6,background:'transparent',color:'#164e63',fontSize:20,cursor:'pointer',width:32}}>×</button>}
+  <datalist id={id}>{options.filter(Boolean).map(x=><option key={x} value={x}/>)}</datalist>
+ </div>
+}
 function decode(text){
  const {format,rows}=JSON.parse(text)
  if(format!=='220v-5014-v1'||!Array.isArray(rows)||rows.length!==4972||new Set(rows.map(a=>a.codice)).size!==rows.length)throw Error()
@@ -94,7 +104,7 @@ export function MaterialCarts({rows,props}){
  const [q,setQ]=useState(''),[brand,setBrand]=useState(''),[type,setType]=useState(''),[selected,choose]=useState(''),[limit,more]=useState(24),[note,notify]=useState(''),[inside,find]=useState('')
  const tokens=q.trim().toUpperCase().split(/\s+/)
  const all=[...carts,...(review.length?[{id:'review',name:'Da classificare',rows:review}]:[])]
- const shown=all.filter(g=>(!type||g.type===type)&&(!brand||g.brand===brand)&&tokens.every(w=>g.name.toUpperCase().includes(w)||g.rows.some(a=>words(a).includes(w))))
+ const shown=all.filter(g=>matchesFilter(g.type,type)&&matchesFilter(g.brand,brand)&&tokens.every(w=>g.name.toUpperCase().includes(w)||g.rows.some(a=>words(a).includes(w))))
  const count=shown.filter(g=>g.id!=='review').length
  const current=all.find(g=>g.id===selected)
  const set=id=>{choose(id);more(24);notify('');find('')}
@@ -106,8 +116,8 @@ export function MaterialCarts({rows,props}){
  return <div>
  {!current?<><div style={flex}>
  <input aria-label="Cerca carrello per materiale" style={{...box,flex:'1 1 210px'}} placeholder="Es. Schneider IC40N, Vimar Plana…" value={q} onChange={e=>{setQ(e.target.value);more(24)}}/>
- <select style={box} aria-label="Tipo di materiale" value={type} onChange={e=>{setType(e.target.value);more(24)}}><option value="">Tutti i materiali</option>{options('type').map(x=><option key={x}>{x}</option>)}</select>
- <select style={box} aria-label="Marca carrello" value={brand} onChange={e=>{setBrand(e.target.value);more(24)}}><option value="">Tutte le marche</option>{options('brand').map(x=><option key={x}>{x}</option>)}</select>
+ <SearchFilter label="Tipo di materiale" placeholder="Scrivi materiale (es. magnetotermici)" value={type} onChange={v=>{setType(v);more(24)}} options={options('type')}/>
+ <SearchFilter label="Marca carrello" placeholder="Scrivi marca (es. ABB)" value={brand} onChange={v=>{setBrand(v);more(24)}} options={options('brand')}/>
  </div><div style={flex}>
  {['Magnetotermici modulari','Magnetotermici differenziali','Blocchi differenziali associabili'].map((x,i)=><button type="button" key={x} style={type===x?btn:chip} onClick={()=>{setType(type===x?'':x);setQ('');more(24)}}>{['Magnetotermici','MT differenziali','Blocchi differenziali'][i]}</button>)}
  <button type="button" style={chip} onClick={()=>{setQ('');setType('');setBrand('');more(24)}}>Azzera</button>
@@ -137,7 +147,7 @@ export default function Catalogo220(props){
  const [q,search]=useState(''),[filter,change]=useState(''),[msg,notify]=useState(''),[limit,more]=useState(25)
  const [brand,select]=useState(''),[busy,wait]=useState(false)
  const tokens=q.trim().toUpperCase().split(/\s+/)
- const list=rows.filter(a=>(!brand||a.produttore===brand)&&(!filter||(filter==='price'?!!a.costo:filter==='missing'?!a.costo:filter==='photo'?!!a.foto:filter==='pdf'?!!a.pdf:filter==='tech'?!!a.tecnica.length:!!a.moduli))&&tokens.every(w=>words(a).includes(w)))
+ const list=rows.filter(a=>matchesFilter(a.produttore,brand)&&(!filter||(filter==='price'?!!a.costo:filter==='missing'?!a.costo:filter==='photo'?!!a.foto:filter==='pdf'?!!a.pdf:filter==='tech'?!!a.tecnica.length:!!a.moduli))&&tokens.every(w=>words(a).includes(w)))
  async function load(file){
   if(!file)return
   wait(true)
@@ -154,7 +164,7 @@ export default function Catalogo220(props){
   <div style={{display:'flex',flexWrap:'wrap',gap:8,alignItems:'center',margin:'12px 0'}}>
    {!rows.length?<><label style={btn}>{busy?'Caricamento…':'Carica catalogo'}<input hidden disabled={busy} type="file" accept=".json,application/json" onChange={e=>{load(e.target.files[0]);e.target.value=''}}/></label><span>Scegli Catalogo_220V.json una volta per browser. Usa un dispositivo personale.</span></>:<>
     <input style={{...box,flex:'1 1 180px'}} placeholder="Codice, marca o descrizione" value={q} onChange={e=>{search(e.target.value);more(25)}}/>
-    <select aria-label="Marca catalogo" style={box} value={brand} onChange={e=>{select(e.target.value);more(25)}}><option value="">Tutte le marche</option>{[...new Set(rows.map(a=>a.produttore))].sort().map(b=><option key={b}>{b}</option>)}</select>
+    <SearchFilter label="Marca catalogo" placeholder="Scrivi marca (es. Schneider)" value={brand} onChange={v=>{select(v);more(25)}} options={[...new Set(rows.map(a=>a.produttore))].sort()}/>
     <select aria-label="Disponibilità dati" style={box} value={filter} onChange={e=>{change(e.target.value);more(25)}}><option value="">Tutti</option><option value="price">Con prezzo</option><option value="missing">Prezzo da verificare</option><option value="photo">Con foto</option><option value="pdf">Con PDF tecnico</option><option value="tech">Con caratteristiche</option><option value="modules">Con moduli DIN</option></select>
    </>}
   </div>

@@ -104,6 +104,43 @@ export default function InterventiPage({incorporato=false, interventoId=null, da
   }
 
   const [form, setForm] = useState(() => ({...formVuoto, operatori:editIdDaUrl?[]:leggiUltimiOperatori()}))
+  // Ponte Sonepar: ricezione in anteprima, nessuna scrittura automatica nel database.
+  const [soneparPreview,setSoneparPreview]=useState(null)
+  const [soneparMessage,setSoneparMessage]=useState("")
+  const [soneparMerge,setSoneparMerge]=useState(false)
+  const soneparTarget=String(editingId||"nuovo")+"|"+String(form.cliente_id||"")+"|"+String(form.cantiere_id||"")+"|"+String(form.data||"")
+  useEffect(()=>{setSoneparPreview(null);setSoneparMessage("");setSoneparMerge(false)},[soneparTarget])
+  async function riceviSonepar(file){
+    const target=soneparTarget
+    try{
+      if(!file||file.size>1000000||!form.cliente_id||saving||inserendoMateriali)throw Error("Apri un intervento con cliente selezionato.")
+      const payload=JSON.parse(await file.text())
+      if(payload.version!==1||!Array.isArray(payload.rows)||!payload.rows.length||payload.rows.length>200)throw Error("Formato non valido o più di 200 righe.")
+      const rows=payload.rows.map((r,i)=>{
+        const codice=String(r.code||"").trim().toUpperCase(),descrizione=String(r.description||"").trim(),quantita=Number(r.qty),prezzo=r.price===null||r.price===""||r.price===undefined?null:Number(r.price)
+        if(!codice||codice==="BOLLA"||codice.length>120||!descrizione||descrizione.length>1000||!Number.isFinite(quantita)||quantita<=0||quantita>1000000||(prezzo!==null&&(!Number.isFinite(prezzo)||prezzo<0)))throw Error("Controlla la riga "+(i+1))
+        return {codice,descrizione,quantita,prezzo}
+      })
+      if(new Set(rows.map(r=>r.codice)).size!==rows.length)throw Error("Codici duplicati nell'anteprima: controlla l'estensione.")
+      setSoneparPreview({target,rows});setSoneparMerge(false);setSoneparMessage("Controlla il carrello e conferma l'inserimento.")
+    }catch(e){setSoneparPreview(null);setSoneparMessage("Importazione non riuscita: "+e.message)}
+  }
+  function confermaSonepar(){
+    if(!soneparPreview||soneparPreview.target!==soneparTarget||!form.cliente_id||saving||inserendoMateriali)return
+    const rows=soneparPreview.rows
+    const existing=new Set(form.materiali.map(m=>String(m.codice||"").trim().toUpperCase()))
+    const skipped=rows.filter(m=>existing.has(m.codice)).length
+    setForm(prev=>{
+      const materiali=[...prev.materiali]
+      for(const row of rows){
+        const index=materiali.findIndex(m=>String(m.codice||"").trim().toUpperCase()===row.codice)
+        if(index>=0){if(soneparMerge)materiali[index]={...materiali[index],quantita:Number(materiali[index].quantita||0)+row.quantita}}
+        else materiali.push({codice:row.codice,descrizione:row.descrizione,quantita:row.quantita})
+      }
+      return {...prev,materiali}
+    })
+    setSoneparPreview(null);setSoneparMessage((rows.length-skipped)+" nuove righe"+(skipped?" · "+skipped+(soneparMerge?" quantità sommate":" già presenti, saltate"):"")+". Salva l'intervento per registrare i materiali.")
+  }
 
   // --- MODALITÀ VOCALE: Cliente -> Cantiere -> Descrizione -> Operatori -> Ore ---
   const [voceSupportata, setVoceSupportata] = useState(true)
@@ -3157,6 +3194,21 @@ export default function InterventiPage({incorporato=false, interventoId=null, da
                   ❌ Chiudi
                 </button>
               )}
+            </div>
+
+            <div style={{border:"1px solid #b9d1e6",background:"#f5faff",borderRadius:10,padding:12,margin:"10px 0"}}>
+              <b>🛒 Importa da Sonepar</b>
+              <p style={{fontSize:13,margin:"6px 0"}}>Leggi il carrello con l'estensione 220V, torna a questo intervento e premi INVIA ALL'INTERVENTO. Controlla e salva qui.</p>
+              <input id="220v-sonepar-intervento" type="file" accept=".json,application/json" hidden disabled={!form.cliente_id||saving||inserendoMateriali} onChange={e=>{const file=e.target.files?.[0];e.target.value="";if(file)riceviSonepar(file)}}/>
+              {!form.cliente_id&&<small>Seleziona prima il cliente.</small>}
+              {soneparMessage&&<p role="status" style={{fontSize:13}}>{soneparMessage}</p>}
+              {soneparPreview?.target===soneparTarget&&soneparPreview.rows&&<div>
+                <p><b>{form.cliente_nome} · {dayjs(form.data).format("DD/MM/YYYY")}</b> — {soneparPreview.rows.length} articoli</p>
+                <div style={{overflowX:"auto",maxHeight:280}}><table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}><thead><tr><th>Codice / descrizione</th><th>Q.tà</th><th>Prezzo netto (solo anteprima)</th></tr></thead><tbody>{soneparPreview.rows.map(m=><tr key={m.codice} style={{borderTop:"1px solid #d5e0eb"}}><td style={{padding:6}}><b>{m.codice}</b><br/>{m.descrizione}{form.materiali.some(x=>String(x.codice||"").trim().toUpperCase()===m.codice)&&<small style={{display:"block",color:"#925b00"}}>Già presente</small>}</td><td>{m.quantita}</td><td>{m.prezzo===null?"—":m.prezzo.toLocaleString("it-IT",{style:"currency",currency:"EUR"})}</td></tr>)}</tbody></table></div>
+                <label style={{display:"block",margin:"10px 0"}}><input type="checkbox" checked={soneparMerge} onChange={e=>setSoneparMerge(e.target.checked)}/> Somma le quantità per i codici già presenti (altrimenti vengono saltati)</label>
+                <small>Il salvataggio materiali attuale registra codice, descrizione e quantità. I prezzi non vengono salvati in questa prova.</small>
+                <div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:8}}><button type="button" disabled={saving||inserendoMateriali} style={{...secondaryButton,background:"#198754",color:"white"}} onClick={confermaSonepar}>Inserisci materiali</button><button type="button" style={secondaryButton} onClick={()=>{setSoneparPreview(null);setSoneparMessage("Anteprima annullata")}}>Annulla</button></div>
+              </div>}
             </div>
 
             {editingId && (

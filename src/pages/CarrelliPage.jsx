@@ -1,3 +1,4 @@
+import Acti9 from "./Acti9"
 import { useEffect, useState, useRef } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { supabase } from "../supabaseClient"
@@ -1281,7 +1282,7 @@ export default function CarrelliPage() {
           `L'articolo ${codice} è già nel carrello. Vuoi aumentare la quantità di ${quantita}?`
         )
 
-        if (!conferma) return
+        if (!conferma) return false
       }
 
       setRigheNuovoCarrello(prev => prev.map(r => {
@@ -2380,6 +2381,7 @@ export default function CarrelliPage() {
               alignItems: "center",
               marginBottom: 10
             }}>
+              <Acti9 action="Nel carrello" requirePrice onPick={(a,n)=>aggiungiArticoloAlNuovoCarrello(a,n)}/>
               <input
                 placeholder="Filtro 1 es. VIM / PHL"
                 value={listinoFiltro1}

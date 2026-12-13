@@ -1,3 +1,4 @@
+import Acti9 from "./Acti9"
 import { useEffect, useRef, useState } from "react"
 import { supabase } from "../supabaseClient"
 import dayjs from "dayjs"
@@ -3197,6 +3198,12 @@ export default function InterventiPage({incorporato=false, interventoId=null, da
             </div>
 
             <div style={{border:"1px solid #b9d1e6",background:"#f5faff",borderRadius:10,padding:12,margin:"10px 0"}}>
+              <Acti9 action="Aggiungi" disabled={!form.cliente_id||saving||inserendoMateriali} onPick={(a,quantita)=>{
+                const match=m=>[a.codice,a.codice.slice(3)].includes(String(m.codice||"").trim().toUpperCase())
+                const i=form.materiali.findIndex(match)
+                if(i>=0&&!window.confirm("Articolo già presente. Sommare "+quantita+" pezzi?"))return false
+                setForm(prev=>({...prev,materiali:i<0?[...prev.materiali,{codice:a.codice,descrizione:a.descrizione,quantita}]:prev.materiali.map((m,j)=>j===i?{...m,quantita:Number(m.quantita||0)+quantita}:m)}))
+              }}/>
               <b>🛒 Importa da Sonepar</b>
               <p style={{fontSize:13,margin:"6px 0"}}>Leggi il carrello con l'estensione 220V, torna a questo intervento e premi INVIA ALL'INTERVENTO. Controlla e salva qui.</p>
               <input id="220v-sonepar-intervento" type="file" accept=".json,application/json" hidden disabled={!form.cliente_id||saving||inserendoMateriali} onChange={e=>{const file=e.target.files?.[0];e.target.value="";if(file)riceviSonepar(file)}}/>

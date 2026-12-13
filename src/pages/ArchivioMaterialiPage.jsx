@@ -1,3 +1,4 @@
+import {useCatalog} from "./Catalogo220"
 import Acti9 from "./Acti9"
 import { useEffect, useMemo, useState } from "react"
 import { supabase } from "../supabaseClient"
@@ -31,9 +32,10 @@ export default function ArchivioMaterialiPage(){
   Promise.allSettled(["articoli_preferiti","bolle_righe","materiali_bollettino"].map(load)).then(results=>{if(!active)return;setLive(results.flatMap(r=>r.status==="fulfilled"?r.value:[]).filter(r=>r.codice||r.descrizione).map(rowFromDb));setErrors(results.filter(r=>r.status==="rejected").map(r=>String(r.reason)));setLoading(false)})
   return()=>{active=false;clearTimeout(timer);window.removeEventListener("message",receive)}
  },[])
- const all=useMemo(()=>{const m=new Map();for(const r of live)m.set(key(r),r);for(const r of local)m.set(key(r),r);return [...m.values()].sort((a,b)=>a.brand.localeCompare(b.brand,"it")||a.type.localeCompare(b.type,"it")||a.desc.localeCompare(b.desc,"it"))},[live,local])
+ const imported=useCatalog()
+ const all=useMemo(()=>{const m=new Map();for(const r of live)m.set(key(r),r);for(const r of local)m.set(key(r),r);for(const a of imported){const r={id:a.codice,brand:a.produttore,type:a.tipo,family:a.serie||"",desc:a.descrizione,code:a.codice,status:"",personal:a.personale,ref:a.ref};m.set(key(r),r)}return [...m.values()].sort((a,b)=>a.brand.localeCompare(b.brand,"it")||a.type.localeCompare(b.type,"it")||a.desc.localeCompare(b.desc,"it"))},[live,local,imported])
  const state=r=>reviews["review:"+r.code]?.state||"none"
- const base=all.filter(r=>norm(q).split(/\s+/).every(w=>norm([r.brand,r.type,r.family,r.desc,r.code].join(" ")).includes(w)))
+ const base=all.filter(r=>norm(q).split(/\s+/).every(w=>norm([r.brand,r.type,r.family,r.desc,r.code,r.personal,r.ref].join(" ")).includes(w)))
  const options=(k,rows)=>[...new Set(rows.map(r=>r[k]).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"it"))
  const filtered=base.filter(r=>(!brand||r.brand===brand)&&(!type||r.type===type))
  const found=filtered.filter(r=>(!family||r.family===family)&&(!filter||state(r)===filter))

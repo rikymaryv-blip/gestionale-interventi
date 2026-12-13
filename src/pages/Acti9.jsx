@@ -17,7 +17,11 @@ function parse(text){
  return prices
 }
 function cached(){try{return parse(localStorage.getItem(key))}catch{return null}}
-export default function Acti9({expanded=false,action,onPick,board,requirePrice,disabled}){
+import Catalogo220 from './Catalogo220'
+export default function Acti9({onCatalogPick,...props}){
+ return <><Catalogo220 {...props} onPick={onCatalogPick||props.onPick}/><Schneider {...props}/></>
+}
+function Schneider({expanded=false,action,onPick,board,requirePrice,disabled}){
  const [prices,setPrices]=useState(cached)
  const [filter,search]=useState("")
  const [qty,setQty]=useState({})

@@ -1,4 +1,5 @@
-import {useEffect,useState} from 'react'
+import {organize} from './gruppiMateriali'
+import {useEffect,useState,useMemo} from 'react'
 import {useLocation} from 'react-router-dom'
 import {supabase} from '../supabaseClient'
 
@@ -88,6 +89,49 @@ function Item({a,action,onPick,requirePrice,disabled,board,notify}){
   </div>
  </article>
 }
+export function MaterialCarts({rows,props}){
+ const {carts,review}=useMemo(()=>organize(rows),[rows])
+ const [q,setQ]=useState(''),[brand,setBrand]=useState(''),[type,setType]=useState(''),[selected,choose]=useState(''),[limit,more]=useState(24),[note,notify]=useState(''),[inside,find]=useState('')
+ const tokens=q.trim().toUpperCase().split(/\s+/)
+ const all=[...carts,...(review.length?[{id:'review',name:'Da classificare',rows:review}]:[])]
+ const shown=all.filter(g=>(!type||g.type===type)&&(!brand||g.brand===brand)&&tokens.every(w=>g.name.toUpperCase().includes(w)||g.rows.some(a=>words(a).includes(w))))
+ const count=shown.filter(g=>g.id!=='review').length
+ const current=all.find(g=>g.id===selected)
+ const set=id=>{choose(id);more(24);notify('');find('')}
+ const options=k=>[...new Set(carts.map(g=>g[k]))].sort((a,b)=>a.localeCompare(b,'it'))
+ const items=current?.rows.filter(a=>inside.trim().toUpperCase().split(/\s+/).every(w=>words(a).includes(w)))||[]
+ const ready=items.filter(a=>a.costo>0&&['PZ','M'].includes(a.base))
+ const chip={...btn,background:'white',color:'#164e63',border:'1px solid #aac8d5'}
+ const flex={display:'flex',gap:7,flexWrap:'wrap',alignItems:'center',margin:'10px 0'}
+ return <div>
+ {!current?<><div style={flex}>
+ <input aria-label="Cerca carrello per materiale" style={{...box,flex:'1 1 210px'}} placeholder="Es. Schneider IC40N, Vimar Plana…" value={q} onChange={e=>{setQ(e.target.value);more(24)}}/>
+ <select style={box} aria-label="Tipo di materiale" value={type} onChange={e=>{setType(e.target.value);more(24)}}><option value="">Tutti i materiali</option>{options('type').map(x=><option key={x}>{x}</option>)}</select>
+ <select style={box} aria-label="Marca carrello" value={brand} onChange={e=>{setBrand(e.target.value);more(24)}}><option value="">Tutte le marche</option>{options('brand').map(x=><option key={x}>{x}</option>)}</select>
+ </div><div style={flex}>
+ {['Magnetotermici modulari','Magnetotermici differenziali','Blocchi differenziali associabili'].map((x,i)=><button type="button" key={x} style={type===x?btn:chip} onClick={()=>{setType(type===x?'':x);setQ('');more(24)}}>{['Magnetotermici','MT differenziali','Blocchi differenziali'][i]}</button>)}
+ <button type="button" style={chip} onClick={()=>{setQ('');setType('');setBrand('');more(24)}}>Azzera</button>
+ </div>
+ <div style={flex}><b>{count} {count===1?'carrello':'carrelli'}</b><button type="button" style={chip} onClick={()=>set('review')}>Da classificare · {review.length}</button></div>
+ {!shown.length&&<p>Nessun carrello trovato. Prova a cambiare marca o materiale.</p>}
+ <div style={{maxHeight:'46vh',overflowY:'auto',display:'grid',gap:6,gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,260px),1fr))'}}>
+ {shown.slice(0,limit).map(g=><button type="button" key={g.id} style={{...chip,textAlign:'left',lineHeight:1.55}} onClick={()=>set(g.id)}><span style={{float:'right',background:'#e3f4ed',padding:'1px 8px',borderRadius:9}}>{g.rows.length}</span>{g.brand||g.name} {g.series&&<strong>· {g.series}</strong>}<br/><small>{g.type}</small></button>)}
+ {limit<shown.length&&<button type="button" style={btn} onClick={()=>more(limit+24)}>Altri carrelli</button>}
+ </div></>:<>
+ <div style={flex}><button type="button" style={chip} onClick={()=>set('')}>← Carrelli</button><b>{current.name} · {items.length} articoli</b></div>
+ <div style={flex}><input style={box} placeholder="Filtra nel carrello" value={inside} onChange={e=>{find(e.target.value);more(24)}}/>
+ {props.prepare&&selected!=='review'&&items.length>0&&ready.length===items.length&&<button type="button" style={btn} onClick={()=>props.prepare(current.name,items)}>Prepara bozza · {items.length} righe</button>}</div>
+ {props.prepare&&selected!=='review'&&<small>{ready.length===items.length?'Una unità per articolo visualizzato. Puoi cambiare le quantità prima di salvare.':(items.length-ready.length)+' prezzi o unità da verificare. Aggiungi le singole righe dopo il controllo.'}</small>}
+ {props.disabled&&!props.prepare&&<p>Seleziona prima il cliente.</p>}
+ <div role="status">{note}</div>
+ <div key={selected} style={{maxHeight:'54vh',overflowY:'auto'}}>
+ {items.slice(0,limit).map(a=><Item key={a.codice} a={a} {...props} notify={notify}/>)}
+ {limit<items.length&&<button type="button" style={btn} onClick={()=>more(limit+24)}>Altri articoli</button>}
+ </div>
+ </>}
+ </div>
+}
+
 export default function Catalogo220(props){
  const rows=useCatalog(),location=useLocation()
  const [q,search]=useState(''),[filter,change]=useState(''),[msg,notify]=useState(''),[limit,more]=useState(25)
@@ -103,8 +147,10 @@ export default function Catalogo220(props){
   }catch{notify('Caricamento non riuscito. Scegli Catalogo_220V.json e verifica lo spazio nel browser.')}
   finally{wait(false)}
  }
- return <details id="catalogo220" open={location.hash==='#catalogo220'||undefined} style={{width:'100%',flexBasis:'100%',boxSizing:'border-box',background:'#edf5f8',color:'#163a50',padding:12,margin:'10px 0',borderRadius:10,textAlign:'left',fontSize:14}} onKeyDown={e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT')e.preventDefault()}}>
-  <summary style={{cursor:'pointer',fontWeight:750}}>Catalogo 220V · {rows.length?rows.length.toLocaleString('it-IT')+' articoli':'Carica archivio completo'}</summary>
+ if(props.carts&&rows.length)return <section style={{background:'#edf5f8',color:'#163a50',padding:12,borderRadius:10,marginBottom:15}}><b>Carrelli per materiale</b><MaterialCarts rows={rows} props={props}/></section>
+ return <details id={props.carts?"carrelli-materiali":"catalogo220"} open={props.carts||location.hash==='#catalogo220'||undefined} style={{width:'100%',flexBasis:'100%',boxSizing:'border-box',background:'#edf5f8',color:'#163a50',padding:12,margin:'10px 0',borderRadius:10,textAlign:'left',fontSize:14}} onKeyDown={e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT')e.preventDefault()}}>
+  <summary style={{cursor:'pointer',fontWeight:750}}>{props.carts?'Carrelli per materiale':'Catalogo 220V'} · {rows.length?rows.length.toLocaleString('it-IT')+' articoli':'Carica archivio completo'}</summary>
+  {!!rows.length&&props.action==="Aggiungi"&&<details style={{padding:10,background:"white",marginTop:8}}><summary style={{cursor:"pointer",fontWeight:700}}>Carrelli per materiale</summary><MaterialCarts rows={rows} props={props}/></details>}
   <div style={{display:'flex',flexWrap:'wrap',gap:8,alignItems:'center',margin:'12px 0'}}>
    {!rows.length?<><label style={btn}>{busy?'Caricamento…':'Carica catalogo'}<input hidden disabled={busy} type="file" accept=".json,application/json" onChange={e=>{load(e.target.files[0]);e.target.value=''}}/></label><span>Scegli Catalogo_220V.json una volta per browser. Usa un dispositivo personale.</span></>:<>
     <input style={{...box,flex:'1 1 180px'}} placeholder="Codice, marca o descrizione" value={q} onChange={e=>{search(e.target.value);more(25)}}/>

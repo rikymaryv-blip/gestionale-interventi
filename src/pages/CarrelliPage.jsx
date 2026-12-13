@@ -1,3 +1,4 @@
+import Catalogo220 from "./Catalogo220"
 import Acti9 from "./Acti9"
 import { useEffect, useState, useRef } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
@@ -2228,6 +2229,24 @@ export default function CarrelliPage() {
   return (
     <div style={isMobile ? { padding: 8, width: "100%", boxSizing: "border-box", overflowX: "hidden" } : { padding: 20 }}>
       <h2>🛒 Carrelli</h2>
+      <Catalogo220 carts requirePrice action="Aggiungi alla bozza" disabled={salvandoNuovoCarrello}
+        onPick={(a,n)=>{
+          setMostraCreaDaListino(true)
+          return aggiungiArticoloAlNuovoCarrello(a,n)
+        }}
+        prepare={(name,items)=>{
+          if(salvandoNuovoCarrello)return
+          if(righeNuovoCarrello.length||nomeNuovoCarrello.trim()){
+            alert("Hai già una bozza. Salvala o svuotala prima di prepararne un’altra.")
+          }else{
+            setNomeNuovoCarrello(name)
+            setTipoNuovo("fisso")
+            items.forEach(a=>aggiungiArticoloAlNuovoCarrello({...a,prezzo_netto:a.costo,unita_misura:a.base},1,false))
+          }
+          setMostraCreaDaListino(true)
+          requestAnimationFrame(()=>document.getElementById("bozza-carrello")?.scrollIntoView({block:"start"}))
+        }}/>
+
       <button style={{padding:"10px 14px",borderRadius:8,border:"1px solid #1976d2",background:"#e7f1ff",color:"#084298",marginBottom:12}} onClick={()=>navigate("/archivio-materiali")}>🔎 Archivio e creazione carrelli automatici</button>
 
       {interventoIdDaUrl && (
@@ -2342,7 +2361,7 @@ export default function CarrelliPage() {
 
         {mostraCreaDaListino && (
           <div style={{ marginTop: 14 }}>
-            <b>Tipologia del nuovo carrello</b>
+            <b id="bozza-carrello">Tipologia del nuovo carrello</b>
             <SceltaTipo value={tipoNuovo} onChange={setTipoNuovo} disabled={salvandoNuovoCarrello}/>
             <div style={{
               display: "grid",

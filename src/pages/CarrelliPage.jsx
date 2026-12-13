@@ -15,6 +15,58 @@ function SceltaTipo({value,onChange,disabled=false,plurale=false}) {
     {["fisso","cliente"].map(tipo=><button type="button" key={tipo} disabled={disabled} aria-pressed={value===tipo} onClick={()=>onChange(tipo)} style={{flex:"1 1 145px",padding:"11px 12px",borderRadius:8,border:"1px solid "+(tipo==="fisso"?"#0d6efd":"#d97706"),background:value===tipo?(tipo==="fisso"?"#0d6efd":"#b45309"):"white",color:value===tipo?"white":(tipo==="fisso"?"#084298":"#92400e"),fontWeight:700,cursor:disabled?"not-allowed":"pointer"}}>{tipo==="fisso"?(plurale?"🛒 Carrelli fissi":"🛒 Carrello fisso"):(plurale?"👤 Carrelli cliente":"👤 Carrello cliente")}</button>)}
   </div>
 }
+function preparaSonepar(righe) {
+  const sums = new Map()
+  const errori = []
+  righe.forEach((r, i) => {
+    const codice = String(r.codice ?? "").trim().toUpperCase()
+    const raw = String(r.quantita ?? "").trim().replace(",", ".")
+    const quantita = Number(raw)
+    if (!codice || /^[=+@-]/.test(codice) || /[;,\t\r\n"]/.test(codice) ||
+        !/^\d+(?:\.\d+)?$/.test(raw) || !Number.isFinite(quantita) || quantita <= 0) {
+      errori.push(i + 1)
+      return
+    }
+    sums.set(codice, Number(((sums.get(codice) || 0) + quantita).toFixed(6)))
+  })
+  return { rows: [...sums].map(([codice, quantita]) => ({codice,quantita})), errori }
+}
+function EsportaSonepar({righe,nome}) {
+  const [msg,setMsg] = useState("")
+  const {rows,errori} = preparaSonepar(righe)
+  const valido = rows.length > 0 && errori.length === 0
+  const testo = rows.map(r => r.codice + "\t" + r.quantita).join("\n")
+  const btn = {background:"#075985",color:"white",border:0,borderRadius:6,padding:"9px 12px",fontWeight:700,cursor:"pointer"}
+  function scarica() {
+    if (!valido) return
+    const csv = "Codice;Quantita\r\n" + rows.map(r=>r.codice+";"+String(r.quantita).replace(".",",")).join("\r\n")
+    const url = URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}))
+    const a = document.createElement("a")
+    a.href=url
+    a.download="Sonepar_"+(String(nome||"carrello").replace(/[^a-zA-Z0-9_-]+/g,"_").slice(0,80)||"carrello")+".csv"
+    document.body.appendChild(a);a.click();a.remove()
+    setTimeout(()=>URL.revokeObjectURL(url),1000)
+    setMsg("File preparato. Importalo nella funzione Importa liste di Sonepar.")
+  }
+  async function copia() {
+    if (!valido) return
+    try { await navigator.clipboard.writeText(testo);setMsg("Codici e quantità copiati. Incollali su Sonepar.") }
+    catch {setMsg("Copia manualmente il testo nel riquadro sottostante.")}
+  }
+  return <details style={{margin:"12px 0",padding:10,border:"1px solid #aac8d5",borderRadius:8,background:"#edf5f8"}}>
+    <summary style={{fontWeight:750,cursor:"pointer"}}>📤 Esporta per Sonepar · {rows.length} codici</summary>
+    <p style={{fontSize:13}}>Esporta tutto il carrello, anche le righe nascoste dai filtri. I codici ripetuti vengono sommati. Verifica che siano codici Sonepar e controlla le unità di vendita prima di ordinare.</p>
+    {!!errori.length&&<p role="alert" style={{color:"#a12a20"}}>Correggi codice o quantità nelle righe: {errori.slice(0,20).join(", ")}{errori.length>20?"…":""}. Nessuna esportazione parziale.</p>}
+    <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+      <button type="button" disabled={!valido} style={{...btn,opacity:valido?1:.5}} onClick={scarica}>Scarica CSV Sonepar</button>
+      <button type="button" disabled={!valido} style={{...btn,opacity:valido?1:.5}} onClick={copia}>Copia codici e quantità</button>
+      <a href="https://www.sonepar.it/" target="_blank" rel="noopener noreferrer" style={{...btn,background:"white",color:"#075985",textDecoration:"none",border:"1px solid #075985"}}>Apri Sonepar ↗</a>
+    </div>
+    {valido&&<textarea readOnly aria-label="Codici e quantità per Sonepar" value={testo} onFocus={e=>e.target.select()} rows={Math.min(5,rows.length+1)} style={{width:"100%",boxSizing:"border-box",marginTop:8,fontFamily:"monospace",fontSize:13}}/>}
+    <div role="status" style={{fontSize:13}}>{msg}</div>
+    <small>Accedi a Sonepar, usa Importa liste, carica il CSV oppure incolla il testo e verifica il carrello. Nessun ordine viene inviato dal gestionale.</small>
+  </details>
+}
 export default function CarrelliPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -2621,6 +2673,7 @@ export default function CarrelliPage() {
                 overflowX: isMobile ? "auto" : "visible"
               }}>
                 <h4 style={{ marginTop: 0 }}>Materiali nel nuovo carrello</h4>
+                <EsportaSonepar righe={righeNuovoCarrello} nome={nomeNuovoCarrello}/>
 
                 {righeNuovoCarrello.map(r => (
                   <div
@@ -3011,6 +3064,7 @@ export default function CarrelliPage() {
             <div style={{ fontSize: 13, color: "#555", marginBottom: 10 }}>
               🏪 {selected.insieme_carrello || ricercaInsieme || "Fornitore non indicato"}
             </div>
+            {righe.every(r=>String(r.bolla_id)===String(selected.id))&&<EsportaSonepar key={selected.id} righe={righe} nome={selected.nome_carrello||selected.nome}/> }
 
             <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 8, marginBottom: 10 }}>
               <input
@@ -3464,6 +3518,7 @@ export default function CarrelliPage() {
           }}
         >
           <h3 style={{ marginTop: 0 }}>📦 Righe carrello</h3>
+          {righe.length>0&&righe.every(r=>String(r.bolla_id)===String(selected.id))&&<EsportaSonepar key={selected.id} righe={righe} nome={selected.nome_carrello||selected.nome}/> }
           <div style={{marginBottom:12}}><b>Tipologia: {nomeTipo(tipoCarrello(selected))}</b>
             <SceltaTipo value={tipoCarrello(selected)} onChange={tipo=>cambiaTipoCarrello(selected,tipo)} disabled={salvandoTipo}/>
           </div>

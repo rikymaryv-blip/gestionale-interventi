@@ -5,6 +5,44 @@ import dayjs from "dayjs"
 import ExcelJS from "exceljs"
 import { saveAs } from "file-saver"
 
+// Code 128 set B: codici articolo ASCII, checksum modulo 103 e quiet zone.
+const barcodePatterns = "212222,222122,222221,121223,121322,131222,122213,122312,132212,221213,221312,231212,112232,122132,122231,113222,123122,123221,223211,221132,221231,213212,223112,312131,311222,321122,321221,312212,322112,322211,212123,212321,232121,111323,131123,131321,112313,132113,132311,211313,231113,231311,112133,112331,132131,113123,113321,133121,313121,211331,231131,213113,213311,213131,311123,311321,331121,312113,312311,332111,314111,221411,431111,111224,111422,121124,121421,141122,141221,112214,112412,122114,122411,142112,142211,241211,221114,413111,241112,134111,111242,121142,121241,114212,124112,124211,411212,421112,421211,212141,214121,412121,111143,111341,131141,114113,114311,411113,411311,113141,114131,311141,411131,211412,211214,211232,2331112".split(",")
+function barcodeGeometry(value) {
+  const code = String(value ?? "").trim()
+  if (!code || !/^[\x20-\x7e]+$/.test(code) || code.length > 32) return null
+  const data = [...code].map(c=>c.charCodeAt(0)-32)
+  const check = (104 + data.reduce((sum,n,i)=>sum+n*(i+1),0))%103
+  let x=10
+  const bars=[]
+  for(const n of [104,...data,check,106]){
+    for(const [i,w] of [...barcodePatterns[n]].entries()){
+      const width=Number(w)
+      if(i%2===0)bars.push({x,width})
+      x+=width
+    }
+  }
+  return {code,bars,width:x+10}
+}
+function BarcodeArticolo({value}) {
+  const g=barcodeGeometry(value)
+  if(!g)return <span style={{fontSize:10,color:"#555"}}>{String(value??"").trim()?"Non codificabile":"—"}</span>
+  return <svg role="img" aria-label={"Codice a barre "+g.code} xmlns="http://www.w3.org/2000/svg" viewBox={`0 0 ${g.width} 48`} width={Math.min(240,g.width*1.35)} height="36" preserveAspectRatio="none" style={{display:"block",maxWidth:"100%",background:"white"}}>
+    <rect width={g.width} height="48" fill="white"/>
+    {g.bars.map(b=><rect key={b.x} x={b.x} y="2" width={b.width} height="44" fill="black"/>)}
+  </svg>
+}
+function barcodePng(value) {
+  const g=barcodeGeometry(value)
+  if(!g)return null
+  const canvas=document.createElement("canvas")
+  canvas.width=g.width*3;canvas.height=144
+  const ctx=canvas.getContext("2d")
+  if(!ctx)return null
+  ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height)
+  ctx.fillStyle="#000"
+  for(const b of g.bars)ctx.fillRect(b.x*3,6,b.width*3,132)
+  return {base64:canvas.toDataURL("image/png"),width:Math.min(235,g.width*1.35)}
+}
 export default function FatturaDettaglioPage() {
 
   const { id } = useParams()
@@ -82,15 +120,16 @@ export default function FatturaDettaglioPage() {
       { key: "ore", width: 10 },
       { key: "qta", width: 10 },
       { key: "codice", width: 22 },
-      { key: "materiale", width: 55 }
+      { key: "materiale", width: 55 },
+      { key: "barcode", width: 36 }
     ]
 
-    ws.mergeCells("A1:G1")
+    ws.mergeCells("A1:H1")
     ws.getCell("A1").value = "F.LLI BATTISTUZZI SNC"
     ws.getCell("A1").font = { bold: true, size: 18, color: { argb: "FF1F4E78" } }
     ws.getCell("A1").alignment = { horizontal: "center" }
 
-    ws.mergeCells("A2:G2")
+    ws.mergeCells("A2:H2")
     ws.getCell("A2").value = "FATTURA / RIEPILOGO INTERVENTI"
     ws.getCell("A2").font = { bold: true, size: 15 }
     ws.getCell("A2").alignment = { horizontal: "center" }
@@ -105,7 +144,7 @@ export default function FatturaDettaglioPage() {
 
     let row = 7
 
-    ws.mergeCells(`A${row}:G${row}`)
+    ws.mergeCells(`A${row}:H${row}`)
     ws.getCell(`A${row}`).value = "ORE LAVORATE"
     ws.getCell(`A${row}`).font = { bold: true, color: { argb: "FFFFFFFF" } }
     ws.getCell(`A${row}`).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1F4E78" } }
@@ -150,14 +189,14 @@ export default function FatturaDettaglioPage() {
     stileTotale(ws.getCell(`D${row}`))
     row += 3
 
-    ws.mergeCells(`A${row}:G${row}`)
+    ws.mergeCells(`A${row}:H${row}`)
     ws.getCell(`A${row}`).value = "MATERIALI"
     ws.getCell(`A${row}`).font = { bold: true, color: { argb: "FFFFFFFF" } }
     ws.getCell(`A${row}`).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1F4E78" } }
     row++
 
-    ws.getRow(row).values = ["", "", "", "", "Qta", "Codice", "Descrizione materiale"]
-    for (let c = 5; c <= 7; c++) stileHeader(ws.getRow(row).getCell(c))
+    ws.getRow(row).values = ["", "", "", "", "Qta", "Codice", "Descrizione materiale", "Codice a barre"]
+    for (let c = 5; c <= 8; c++) stileHeader(ws.getRow(row).getCell(c))
     row++
 
     materiali.forEach(m => {
@@ -169,11 +208,19 @@ export default function FatturaDettaglioPage() {
       stileNormale(ws.getCell(`F${row}`), "center")
       stileNormale(ws.getCell(`G${row}`), "left")
 
-      ws.getRow(row).height = 28
+      stileNormale(ws.getCell(`H${row}`), "center")
+      const barcode=barcodePng(m.codice)
+      if(barcode){
+        const imageId=wb.addImage({base64:barcode.base64,extension:"png"})
+        ws.addImage(imageId,{tl:{col:7.06,row:row-1+0.12},ext:{width:barcode.width,height:36},editAs:"oneCell"})
+      }else if(String(m.codice??"").trim()){
+        ws.getCell(`H${row}`).value="Non codificabile"
+      }
+      ws.getRow(row).height = 38
       row++
     })
 
-    ws.pageSetup.printArea = `A1:G${row}`
+    ws.pageSetup.printArea = `A1:H${row}`
 
     const buffer = await wb.xlsx.writeBuffer()
     const blob = new Blob([buffer], {
@@ -289,8 +336,9 @@ export default function FatturaDettaglioPage() {
                 borderBottom: "2px solid #000"
               }}>
                 <th style={{ width: 60 }}>Qta</th>
-                <th style={{ width: 180 }}>Codice</th>
+                <th style={{ width: 145 }}>Codice</th>
                 <th>Descrizione</th>
+                <th style={{ width: 220 }}>Codice a barre</th>
               </tr>
             </thead>
 
@@ -304,6 +352,7 @@ export default function FatturaDettaglioPage() {
                     {m.codice || "-"}
                   </td>
                   <td>{m.materiale}</td>
+                  <td style={{padding:"5px 0 5px 8px"}}><BarcodeArticolo value={m.codice}/></td>
                 </tr>
               ))}
             </tbody>
@@ -315,6 +364,10 @@ export default function FatturaDettaglioPage() {
       <style>
         {`
           @media print {
+            @page { size: A4 landscape; margin: 10mm; }
+            #pdf tr { break-inside: avoid; page-break-inside: avoid; }
+            #pdf thead { display: table-header-group; }
+            #pdf { box-sizing: border-box; max-width: none !important; padding: 0 !important; margin: 0 !important; color: black !important; }
             body * {
               visibility: hidden;
             }

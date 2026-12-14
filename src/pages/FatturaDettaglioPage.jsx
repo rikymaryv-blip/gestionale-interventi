@@ -271,12 +271,8 @@ export default function FatturaDettaglioPage() {
         <button onClick={() => navigate(-1)}>← Indietro</button>
       </div>
 
-      <div id="pdf" style={{
-        maxWidth: 800,
-        margin: "auto",
-        background: "white",
-        padding: 30
-      }}>
+      <div style={{textAlign:"center",fontSize:12,color:"#555",margin:"0 0 8px"}}>Anteprima A4 verticale · Margini laterali 3 cm</div>
+      <div id="pdf">
 
         <header className="invoice-head">
           <div className="invoice-company">
@@ -322,6 +318,11 @@ export default function FatturaDettaglioPage() {
 
       <style>
         {`
+          #pdf { background:white; box-sizing:border-box; margin:0 auto; color:#111; font-family:Arial,sans-serif; }
+          @media screen {
+            #pdf { width:210mm; max-width:100%; min-height:297mm; padding:10mm min(30mm, 12vw); box-shadow:0 1px 5px #0002; }
+            #pdf .invoice-barcode svg { width:55mm; max-width:100%; height:8mm; }
+          }
           #pdf .invoice-head { display:flex; justify-content:space-between; align-items:flex-start; gap:18px; border-bottom:2px solid #222; padding-bottom:12px; margin-bottom:14px; }
           #pdf .invoice-company { font-size:12px; line-height:1.45; overflow-wrap:anywhere; }
           #pdf .invoice-meta { text-align:right; font-size:12px; line-height:1.45; min-width:35%; }

@@ -166,6 +166,130 @@ async function caricaRigheStampa(id) {
     if(!data || data.length<500) return rows
   }
 }
+
+const PENDING_KEY="220v.fatture.modifica-pendente.v1"
+function pendenti(){
+  try{const a=JSON.parse(localStorage.getItem(PENDING_KEY)||"[]");return Array.isArray(a)?a.map(String):[]}catch{return []}
+}
+function segnaPendente(id,val){
+  try{localStorage.setItem(PENDING_KEY,JSON.stringify([...new Set([...pendenti().filter(x=>x!==String(id)),...(val?[String(id)]:[])])]));return true}catch{return false}
+}
+async function datiIntervento(id){
+  const [a,b,c,d]=await Promise.all([
+    supabase.from("interventi").select("*,clienti(nome)").eq("id",id).single(),
+    supabase.from("ore_operatori").select("*").eq("intervento_id",id).order("id"),
+    supabase.from("materiali_bollettino").select("*").eq("intervento_id",id).order("id"),
+    supabase.from("operatori").select("id,nome").order("nome")
+  ])
+  for(const x of [a,b,c,d])if(x.error)throw x.error
+  return {intervento:a.data,ore:b.data||[],materiali:c.data||[],operatori:d.data||[]}
+}
+async function verificaScrittura(query,numero){
+  const {data,error}=await query.select("id")
+  if(error)throw error
+  if(!data||data.length!==numero)throw Error("Salvataggio non confermato dal database.")
+}
+async function aggiornaRighe(tabella,filtro,precedenti,nuove){
+  // Mantiene gli ID delle righe esistenti. Inserisce o rimuove solo il necessario.
+  for(let n=0;n<Math.min(precedenti.length,nuove.length);n++){
+    let q=supabase.from(tabella).update(nuove[n]).eq("id",precedenti[n].id)
+    for(const [k,v] of Object.entries(filtro))q=q.eq(k,v)
+    await verificaScrittura(q,1)
+  }
+  if(nuove.length>precedenti.length)await verificaScrittura(supabase.from(tabella).insert(nuove.slice(precedenti.length)),nuove.length-precedenti.length)
+  if(precedenti.length>nuove.length){
+    const ids=precedenti.slice(nuove.length).map(x=>x.id)
+    let q=supabase.from(tabella).delete().in("id",ids)
+    for(const [k,v] of Object.entries(filtro))q=q.eq(k,v)
+    await verificaScrittura(q,ids.length)
+  }
+}
+function EditorInterventoFattura({fattura,interventoId,onChiudi,onSalvato}){
+  const [form,setForm]=useState(null),[operatori,setOperatori]=useState([])
+  const [errore,setErrore]=useState(""),[saving,setSaving]=useState(false),[iniziato,setIniziato]=useState(false)
+  useEffect(()=>{
+    let attiva=true
+    datiIntervento(interventoId).then(d=>{
+      if(!attiva)return
+      if(d.intervento.clienti?.nome!==fattura.cliente_nome)throw Error("Il cliente dell’intervento non coincide con la fattura.")
+      setOperatori(d.operatori)
+      setForm({data:String(d.intervento.data||"").slice(0,10),descrizione:d.intervento.descrizione||"",ore:d.ore.map(o=>({operatore_id:String(o.operatore_id||""),ore:o.ore})),materiali:d.materiali.map(m=>({codice:m.codice||"",descrizione:m.descrizione||"",quantita:m.quantita??1}))})
+    }).catch(e=>{if(attiva)setErrore(e.message||"Intervento non disponibile")})
+    return()=>{attiva=false}
+  },[interventoId,fattura.cliente_nome])
+  const cambia=(campo,val)=>setForm(f=>({...f,[campo]:val}))
+  function modificaRiga(campo,index,key,value){setForm(f=>({...f,[campo]:f[campo].map((x,i)=>i===index?{...x,[key]:value}:x)}))}
+  function rimuovi(campo,index){setForm(f=>({...f,[campo]:f[campo].filter((_,i)=>i!==index)}))}
+  async function salva(){
+    if(saving||!form)return
+    if(!form.data||!form.descrizione.trim()){setErrore("Inserisci data e descrizione.");return}
+    if(form.ore.some(o=>!operatori.some(x=>String(x.id)===String(o.operatore_id))||!Number.isFinite(Number(o.ore))||Number(o.ore)<=0)){setErrore("Controlla operatore e ore di ogni riga.");return}
+    if(form.materiali.some(m=>!m.descrizione.trim()&&!m.codice.trim()||m.codice!=="BOLLA"&&(!Number.isFinite(Number(m.quantita))||Number(m.quantita)<=0))){setErrore("Controlla codice, descrizione e quantità dei materiali.");return}
+    if(!form.ore.length&&!form.materiali.some(m=>m.codice!=="BOLLA")){setErrore("Mantieni almeno una riga di ore o materiali fatturabili.");return}
+    setSaving(true);setErrore("")
+    try{
+      const {data:f,error:ef}=await supabase.from("fatture").select("*").eq("id",fattura.id).single()
+      if(ef||!f||f.pagata)throw Error("Fattura non modificabile o già pagata.")
+      const {data:collegamenti,error:ec}=await supabase.from("fatture_righe").select("*").eq("intervento_id",interventoId).order("id")
+      if(ec)throw ec
+      if(!collegamenti?.length||collegamenti.some(x=>String(x.fattura_id)!==String(f.id)))throw Error("Intervento non collegato in modo univoco a questa fattura. Controlla eventuali doppie fatturazioni.")
+      const d=await datiIntervento(interventoId)
+      if(d.intervento.clienti?.nome!==f.cliente_nome)throw Error("Il cliente dell’intervento è cambiato.")
+      if(!salvaCodaStampa(leggiCodaStampa().filter(x=>x!==String(f.id)))||!segnaPendente(f.id,true))throw Error("Impossibile salvare lo stato della revisione nel browser.")
+      setIniziato(true)
+      const ore=form.ore.map(o=>({intervento_id:d.intervento.id,operatore_id:d.operatori.find(x=>String(x.id)===String(o.operatore_id)).id,ore:Number(o.ore)}))
+      const materiali=form.materiali.map(m=>({intervento_id:d.intervento.id,codice:m.codice.trim(),descrizione:m.descrizione.trim(),quantita:m.codice==="BOLLA"?0:Number(m.quantita)}))
+      await verificaScrittura(supabase.from("interventi").update({data:form.data,descrizione:form.descrizione.trim()}).eq("id",interventoId),1)
+      await aggiornaRighe("ore_operatori",{intervento_id:interventoId},d.ore,ore)
+      await aggiornaRighe("materiali_bollettino",{intervento_id:interventoId},d.materiali,materiali)
+      const base={fattura_id:f.id,intervento_id:d.intervento.id,data:form.data,descrizione:form.descrizione.trim()}
+      const righeO=ore.map(o=>({...base,operatore:d.operatori.find(x=>String(x.id)===String(o.operatore_id))?.nome||"Operatore",ore:o.ore}))
+      const righeM=materiali.map(m=>({...base,codice:m.codice,materiale:m.descrizione,quantita:m.quantita}))
+      const vecchieO=collegamenti.filter(x=>x.ore!=null)
+      const vecchieM=collegamenti.filter(x=>x.ore==null)
+      // Non cancellare l’ultimo collegamento prima di aver salvato l'altro tipo.
+      if(righeO.length)await aggiornaRighe("fatture_righe",{fattura_id:f.id,intervento_id:interventoId},vecchieO,righeO)
+      if(righeM.length)await aggiornaRighe("fatture_righe",{fattura_id:f.id,intervento_id:interventoId},vecchieM,righeM)
+      if(!righeO.length)await aggiornaRighe("fatture_righe",{fattura_id:f.id,intervento_id:interventoId},vecchieO,[])
+      if(!righeM.length)await aggiornaRighe("fatture_righe",{fattura_id:f.id,intervento_id:interventoId},vecchieM,[])
+      await onSalvato()
+      if(!segnaPendente(f.id,false))throw Error("Impossibile chiudere la revisione.")
+      onChiudi()
+    }catch(e){setErrore("Salvataggio non completato: "+(e.message||"errore")+". Riprova prima di stampare.");}
+    finally{setSaving(false)}
+  }
+  const input={width:"100%",boxSizing:"border-box",padding:7,minWidth:0}
+  return <section style={{padding:14,background:"white",border:"1px solid #bbb",borderRadius:8}}>
+    <h3>Modifica intervento #{interventoId} · {fattura.cliente_nome}</h3>
+    <p>Le modifiche aggiornano l’intervento originale e questa fattura. Il cliente, il cantiere e lo stato di archiviazione non vengono cambiati.</p>
+    {errore&&<p role="alert" style={{color:"#a22"}}>{errore}</p>}
+    {!form?<p>{errore?"Impossibile aprire l’intervento.":"Caricamento…"}</p>:<fieldset disabled={saving} style={{border:0,padding:0,margin:0,minWidth:0}}>
+      <label>Data<input style={input} type="date" value={form.data} onChange={e=>cambia("data",e.target.value)}/></label>
+      <label>Descrizione<textarea style={input} rows={4} value={form.descrizione} onChange={e=>cambia("descrizione",e.target.value)}/></label>
+      <h4>Operatori e ore</h4>
+      {form.ore.map((o,i)=><div key={i} style={{display:"grid",gridTemplateColumns:"minmax(120px,1fr) 85px auto",gap:6,marginBottom:6}}>
+        <select aria-label="Operatore" style={input} value={o.operatore_id} onChange={e=>modificaRiga("ore",i,"operatore_id",e.target.value)}><option value="">Scegli operatore</option>{operatori.map(x=><option key={x.id} value={String(x.id)}>{x.nome}</option>)}</select>
+        <input aria-label="Ore" style={input} type="number" min="0.01" step="any" value={o.ore} onChange={e=>modificaRiga("ore",i,"ore",e.target.value)}/>
+        <button onClick={()=>rimuovi("ore",i)}>Elimina</button>
+      </div>)}
+      <button onClick={()=>cambia("ore",[...form.ore,{operatore_id:"",ore:1}])}>＋ Operatore</button>
+      <h4>Materiali</h4>
+      {form.materiali.map((m,i)=><div key={i} style={{borderBottom:"1px solid #ddd",padding:"7px 0",display:"grid",gridTemplateColumns:"minmax(90px,1fr) minmax(140px,2fr) 75px auto",gap:6}}>
+        <input aria-label="Codice" placeholder="Codice" style={input} value={m.codice} onChange={e=>modificaRiga("materiali",i,"codice",e.target.value)}/>
+        <input aria-label="Descrizione materiale" placeholder="Descrizione" style={input} value={m.descrizione} onChange={e=>modificaRiga("materiali",i,"descrizione",e.target.value)}/>
+        <input aria-label="Quantità" style={input} type="number" min="0" step="any" value={m.quantita} onChange={e=>modificaRiga("materiali",i,"quantita",e.target.value)}/>
+        <button onClick={()=>rimuovi("materiali",i)}>Elimina</button>
+      </div>)}
+      <button onClick={()=>cambia("materiali",[...form.materiali,{codice:"",descrizione:"",quantita:1}])}>＋ Materiale</button>
+    </fieldset>}
+    <div style={{display:"flex",gap:8,flexWrap:"wrap",paddingTop:14}}>
+      <button disabled={!form||saving} onClick={salva} style={{background:"#198754",color:"white",fontWeight:700}}>{saving?"Salvataggio…":"Salva intervento e aggiorna fattura"}</button>
+      <button disabled={saving||iniziato} onClick={onChiudi}>Annulla / Torna alla fattura</button>
+    </div>
+    {iniziato&&errore&&<p>Alcune operazioni potrebbero essere già salvate. La stampa di questa fattura è sospesa fino al completamento della revisione.</p>}
+  </section>
+}
+
 function StampaMultipla() {
   const navigate=useNavigate()
   const [ids,setIds]=useState(leggiCodaStampa)
@@ -179,6 +303,7 @@ function StampaMultipla() {
     async function carica(){
       const docs=[]
       for(const id of ids){
+        if(pendenti().includes(String(id)))throw Error("Fattura "+id+" in revisione: completare il salvataggio prima della stampa.")
         const {data:f,error}=await supabase.from("fatture").select("*").eq("id",id).single()
         if(error||!f) throw Error("Documento "+id+" non disponibile. Rimuovilo dalla lista oppure riprova.")
         const righe=await caricaRigheStampa(id)
@@ -229,6 +354,8 @@ function FatturaSingola() {
   const [errore, setErrore] = useState("")
   const [pronta, setPronta] = useState(false)
   const [inCoda,setInCoda]=useState(()=>leggiCodaStampa().includes(String(id)))
+  const [interventoEdit,setInterventoEdit]=useState(null)
+  const [pending,setPending]=useState(()=>pendenti().includes(String(id)))
 
   const [fattura, setFattura] = useState(null)
   const [righe, setRighe] = useState([])
@@ -259,12 +386,14 @@ function FatturaSingola() {
   }
 
   function accoda(){
+    if(pendenti().includes(String(id))){alert("Completa prima la revisione.");return}
     const lista=leggiCodaStampa()
     if(!salvaCodaStampa([...lista,String(id)])){alert("Impossibile salvare la lista di stampa in questo browser.");return}
     setInCoda(true)
     navigate("/storico-fatture")
   }
   function stampaPDF() {
+    if(pendenti().includes(String(id))){alert("Completa prima la revisione.");return}
     window.print()
   }
 
@@ -454,25 +583,32 @@ function FatturaSingola() {
     }
   }
 
+  const interventiCollegati=[...new Map(righe.filter(x=>x.intervento_id!=null).map(x=>[String(x.intervento_id),x])).values()]
+  if(interventoEdit)return <div style={{padding:12}}><EditorInterventoFattura fattura={fattura} interventoId={interventoEdit} onSalvato={()=>load(()=>true)} onChiudi={()=>{setInterventoEdit(null);setPending(pendenti().includes(String(id)));setInCoda(leggiCodaStampa().includes(String(id)))}}/></div>
   return (
     <div style={{ padding: 20 }}>
 
       <div style={{ marginBottom: 20, display: "flex", gap: 10, flexWrap: "wrap" }}>
-        <button disabled={!pronta} onClick={accoda} style={{background:"#198754",color:"white",fontWeight:700}}>{inCoda?"✓ Già controllata · Torna allo storico":"✓ Controllata · Aggiungi alla stampa"}</button>
+        <button disabled={!pronta||pending} onClick={accoda} style={{background:"#198754",color:"white",fontWeight:700}}>{inCoda?"✓ Già controllata · Torna allo storico":"✓ Controllata · Aggiungi alla stampa"}</button>
         <button onClick={()=>navigate("/fattura/stampa-multipla")}>Pronte da stampare ({leggiCodaStampa().length})</button>
-        <button disabled={!pronta} onClick={stampaPDF}>🖨 Stampa singola / PDF</button>
-        <button disabled={!pronta} onClick={esportaExcel}>📥 Excel elegante</button>
+        <button disabled={!pronta||pending} onClick={stampaPDF}>🖨 Stampa singola / PDF</button>
+        <button disabled={!pronta||pending} onClick={esportaExcel}>📥 Excel elegante</button>
         <button onClick={() => navigate("/storico-fatture")}>← Storico fatture</button>
       </div>
 
       {!pronta && <p role="status">{errore || "Caricamento documento…"}</p>}
-      {pronta && <p style={{fontSize:13,color:"#555",margin:"0 0 10px"}}>Controlla il documento e aggiungilo alla lista di stampa quando è pronto. Gli interventi delle fatture già archiviate non si modificano da questa schermata.</p>}
+      {pronta && <p style={{fontSize:13,color:"#555",margin:"0 0 10px"}}>Controlla il documento, modifica gli interventi se necessario e aggiungilo alla lista di stampa quando è pronto.</p>}
+      {pending&&<p role="alert" style={{color:"#a22"}}>Revisione non completata: riapri l’intervento e salva prima di stampare.</p>}
+      {pronta&&<section style={{background:"#fff",border:"1px solid #d5dbe2",padding:12,borderRadius:8,marginBottom:16}}>
+        <h3 style={{marginTop:0}}>Interventi collegati ({interventiCollegati.length})</h3>
+        {fattura?.pagata&&<p>Fattura pagata: gli interventi sono protetti dalle modifiche.</p>}
+        {interventiCollegati.map(i=><div key={i.intervento_id} style={{display:"flex",alignItems:"center",gap:10,padding:"8px 0",borderTop:"1px solid #ddd",flexWrap:"wrap"}}><div style={{flex:1,minWidth:180}}><b>{formattaData(i.data)}</b> · {i.descrizione||"Intervento"}</div><button disabled={!!fattura?.pagata} style={{background:"#245c96",color:"white"}} onClick={()=>setInterventoEdit(i.intervento_id)}>✏️ Modifica intervento</button></div>)}
+        {!interventiCollegati.length&&<p>Nessun intervento collegato al documento.</p>}
+      </section>}
       <div style={{textAlign:"center",fontSize:12,color:"#555",margin:"0 0 8px"}}>Anteprima A4 verticale · Margini laterali 1,5 cm</div>
-      <div id="pdf">
-
+      {!pending&&<div id="pdf">
         <InvoiceBody fattura={fattura} righe={righe}/>
-
-      </div>
+      </div>}
 
       <InvoiceStyles/>
 

@@ -2,19 +2,25 @@ import { useEffect, useState } from "react"
 import dayjs from "dayjs"
 import { supabase } from "../supabaseClient"
 import { useNavigate } from "react-router-dom"
+import InterventiPage from "./InterventiPage"
 
 export default function FatturePage() {
   const [clientiMap, setClientiMap] = useState({})
   const [selezionati, setSelezionati] = useState({})
   const [loading, setLoading] = useState(false)
+  const [reviewCliente, setReviewCliente] = useState(null)
+  const [interventoEdit, setInterventoEdit] = useState(null)
+  const [erroreCaricamento, setErroreCaricamento] = useState(false)
+  const [creazione, setCreazione] = useState(false)
   const navigate = useNavigate()
 
   useEffect(() => {
     load()
   }, [])
 
-  async function load() {
+  async function load(mantieniSelezione = false) {
     setLoading(true)
+    setErroreCaricamento(false)
 
     const { data, error } = await supabase
       .from("interventi")
@@ -26,7 +32,8 @@ export default function FatturePage() {
         clienti(nome),
         ore_operatori(
           ore,
-          operatore_id
+          operatore_id,
+          operatori(nome)
         ),
         materiali_bollettino(
           codice,
@@ -41,6 +48,7 @@ export default function FatturePage() {
 
     if (error) {
       console.error("ERRORE LOAD:", error)
+      setErroreCaricamento(true)
       alert("Errore caricamento interventi")
       return
     }
@@ -55,7 +63,7 @@ export default function FatturePage() {
     })
 
     setClientiMap(map)
-    setSelezionati({})
+    setSelezionati(old => mantieniSelezione === true ? Object.fromEntries(Object.entries(map).map(([nome, lista]) => [nome, (old[nome] || []).filter(id => lista.some(i => i.id === id))])) : {})
   }
 
   async function getNomeOperatore(id) {
@@ -103,6 +111,7 @@ export default function FatturePage() {
   }
 
   async function creaFattura(cliente) {
+    if (creazione || loading || erroreCaricamento || interventoEdit) return
     const listaCompleta = clientiMap[cliente] || []
     const idsSelezionati = selezionati[cliente] || []
 
@@ -118,6 +127,8 @@ export default function FatturePage() {
     )
 
     if (!conferma) return
+    setCreazione(true)
+    try {
 
     const { data: fattura, error } = await supabase
       .from("fatture")
@@ -195,8 +206,54 @@ export default function FatturePage() {
 
     alert("✅ Fattura salvata")
 
-    navigate("/storico-fatture")
+    navigate(`/fattura/${fattura.id}`)
+    } catch (e) {
+      console.error(e)
+      alert("Errore creazione fattura. Controlla lo storico prima di riprovare.")
+    } finally { setCreazione(false) }
   }
+
+  const review = (clientiMap[reviewCliente] || []).filter(i => (selezionati[reviewCliente] || []).includes(i.id))
+  async function chiudiEditor() {
+    setInterventoEdit(null)
+    await load(true)
+  }
+
+  if (interventoEdit) return <div style={{padding:12}}>
+    <p style={{background:"#eaf2ff",padding:10,borderRadius:8}}>Modifica intervento per il riepilogo di {reviewCliente}. Salva e chiudi per tornare alla verifica.</p>
+    <InterventiPage key={interventoEdit} incorporato interventoId={interventoEdit} onChiudi={chiudiEditor} />
+  </div>
+
+  if (reviewCliente !== null) return <div style={{padding:16}}>
+    <div style={{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center",marginBottom:15}}>
+      <button disabled={creazione} onClick={()=>setReviewCliente(null)}>← Selezione interventi</button>
+      <button disabled={creazione||loading} onClick={()=>load(true)}>Aggiorna</button>
+      <b style={{flex:1}}>CONTROLLO PRIMA DELLA FATTURAZIONE</b>
+    </div>
+    <div style={{background:"white",padding:16,border:"1px solid #ccc",borderRadius:8}}>
+      <h2 style={{marginTop:0}}>{reviewCliente}</h2>
+      <p>Anteprima non definitiva · {review.length} interventi · {review.reduce((sum,i)=>sum+(i.ore_operatori||[]).reduce((n,o)=>n+Number(o.ore||0),0),0)} ore</p>
+      <p style={{color:"#555"}}>Controlla ogni intervento. Puoi correggere descrizione, data, operatori, ore e materiali prima di creare la fattura.</p>
+      {loading&&<p role="status">Aggiornamento interventi…</p>}
+      {erroreCaricamento&&<p role="alert">Dati non aggiornati: premi Aggiorna prima di confermare.</p>}
+      {!review.length&&!loading&&<p>Nessun intervento selezionato. Torna alla selezione.</p>}
+      {review.map(i=><section key={i.id} style={{border:"1px solid #d5dbe2",borderRadius:8,margin:"14px 0",padding:12}}>
+        <div style={{display:"flex",gap:8,flexWrap:"wrap",justifyContent:"space-between",alignItems:"center"}}>
+          <b>{dayjs(i.data).format("DD/MM/YYYY")} · Intervento #{i.id}</b>
+          <div style={{display:"flex",gap:6,flexWrap:"wrap"}}><button disabled={loading||creazione||erroreCaricamento} onClick={()=>setInterventoEdit(i.id)} style={{background:"#245c96",color:"white"}}>✏️ Modifica intervento</button><button disabled={loading||creazione} onClick={()=>toggleIntervento(reviewCliente,i.id)}>Escludi</button></div>
+        </div>
+        <p style={{whiteSpace:"pre-wrap"}}>{i.descrizione||"—"}</p>
+        <b>Ore lavorate</b>
+        <table style={{width:"100%",borderCollapse:"collapse",fontSize:13,margin:"6px 0 12px"}}><thead><tr style={{textAlign:"left",background:"#f3f4f6"}}><th style={{padding:5}}>Operatore</th><th style={{padding:5,textAlign:"right"}}>Ore</th></tr></thead><tbody>{(i.ore_operatori||[]).map((o,j)=><tr key={j} style={{borderBottom:"1px solid #ddd"}}><td style={{padding:5}}>{o.operatori?.nome||"Operatore"}</td><td style={{padding:5,textAlign:"right"}}>{o.ore}</td></tr>)}</tbody></table>
+        <b>Materiali</b>
+        <div style={{overflowX:"auto"}}><table style={{width:"100%",borderCollapse:"collapse",fontSize:13,margin:"6px 0"}}><thead><tr style={{textAlign:"left",background:"#f3f4f6"}}><th style={{padding:5}}>Q.tà</th><th style={{padding:5}}>Codice</th><th style={{padding:5}}>Descrizione</th></tr></thead><tbody>{(i.materiali_bollettino||[]).filter(m=>Number(m.quantita)>0).map((m,j)=><tr key={j} style={{borderBottom:"1px solid #ddd"}}><td style={{padding:5}}>{m.quantita}</td><td style={{padding:5,overflowWrap:"anywhere"}}>{m.codice||"—"}</td><td style={{padding:5}}>{m.descrizione||"—"}</td></tr>)}</tbody></table></div>
+      </section>)}
+    </div>
+    <div style={{position:"sticky",bottom:0,background:"#f3f4f6",padding:"12px 0",display:"flex",gap:8,flexWrap:"wrap"}}>
+      <button disabled={creazione} onClick={()=>setReviewCliente(null)}>← Torna alla selezione</button>
+      <button disabled={!review.length||loading||creazione||erroreCaricamento} onClick={()=>creaFattura(reviewCliente)} style={createButton}>{creazione?"Salvataggio…":"Conferma e apri anteprima di stampa"}</button>
+    </div>
+  </div>
 
   return (
     <div style={{ padding: 20 }}>
@@ -207,7 +264,7 @@ export default function FatturePage() {
           📜 Vai allo Storico
         </button>
 
-        <button onClick={load} style={topButton}>
+        <button onClick={()=>load(true)} style={topButton}>
           🔄 Aggiorna interventi
         </button>
       </div>
@@ -312,8 +369,8 @@ export default function FatturePage() {
 
             <br />
 
-            <button onClick={() => creaFattura(cliente)} style={createButton}>
-              💾 Crea fattura con selezionati
+            <button disabled={!listaSelezionata.length||loading||erroreCaricamento} onClick={() => setReviewCliente(cliente)} style={createButton}>
+              👁 Controlla fattura con selezionati
             </button>
           </div>
         )

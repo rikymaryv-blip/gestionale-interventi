@@ -54,7 +54,8 @@ export default function StoricoFatturePage() {
 
   // PDF
   function generaPDF(f) {
-    window.open(`/fattura/${f.id}`, "_blank")
+    const scheda = window.open(`/fattura/${f.id}?stampa=1`, "_blank")
+    if (!scheda) navigate(`/fattura/${f.id}?stampa=1`)
   }
 
   // EXCEL
@@ -327,8 +328,8 @@ export default function StoricoFatturePage() {
               👁 Apri
             </button>
 
-            <button onClick={() => generaPDF(f)}>
-              📄 PDF
+            <button onClick={() => generaPDF(f)} style={{background:"#245c96",color:"white",border:"1px solid #245c96",fontWeight:600}}>
+              🖨 Stampa / PDF
             </button>
 
             <button onClick={() => generaExcel(f)}>

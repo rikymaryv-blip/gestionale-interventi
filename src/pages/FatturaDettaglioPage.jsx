@@ -336,7 +336,7 @@ export default function FatturaDettaglioPage() {
           #pdf .invoice-total { text-align:right; font-size:12px; margin-top:5px; }
           #pdf .invoice-barcode svg { margin:auto; }
           @media print {
-            @page { size:A4 portrait; margin:10mm; }
+            @page { size:A4 portrait; margin:10mm 15mm; }
             html,body { margin:0 !important; padding:0 !important; background:white !important; }
             body:has(#pdf) *:has(#pdf) { margin:0 !important; padding:0 !important; width:auto !important; max-width:none !important; min-height:0 !important; height:auto !important; overflow:visible !important; position:static !important; background:white !important; box-shadow:none !important; display:block !important; }
             body:has(#pdf) *:has(#pdf) > :not(:has(#pdf)):not(#pdf) { display:none !important; }

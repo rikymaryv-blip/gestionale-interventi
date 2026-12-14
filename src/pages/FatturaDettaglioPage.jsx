@@ -340,7 +340,7 @@ export default function FatturaDettaglioPage() {
             html,body { margin:0 !important; padding:0 !important; background:white !important; }
             body:has(#pdf) *:has(#pdf) { margin:0 !important; padding:0 !important; width:auto !important; max-width:none !important; min-height:0 !important; height:auto !important; overflow:visible !important; position:static !important; background:white !important; box-shadow:none !important; display:block !important; }
             body:has(#pdf) *:has(#pdf) > :not(:has(#pdf)):not(#pdf) { display:none !important; }
-            #pdf { position:static !important; box-sizing:border-box; width:100% !important; max-width:none !important; padding:0 !important; margin:0 !important; color:black !important; font-family:Arial,sans-serif; }
+            #pdf { position:static !important; box-sizing:border-box; width:100% !important; max-width:170mm !important; padding:0 !important; margin:0 auto !important; color:black !important; font-family:Arial,sans-serif; }
             #pdf .invoice-head { gap:4mm; padding-bottom:3mm; margin-bottom:4mm; break-inside:avoid; }
             #pdf .invoice-company, #pdf .invoice-meta { font-size:9pt; line-height:1.35; }
             #pdf .invoice-meta h2 { font-size:16pt; margin:0 0 2mm; }

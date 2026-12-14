@@ -312,7 +312,8 @@ export default function StoricoFatturePage() {
           border: "1px solid #ccc",
           marginTop: 10,
           padding: 10,
-          background: f.pagata ? "#e8f5e9" : "white",
+          background: coda.includes(String(f.id)) ? "#dcfce7" : f.pagata ? "#e8f5e9" : "white",
+          borderLeft: coda.includes(String(f.id)) ? "6px solid #198754" : "1px solid #ccc",
           borderRadius: 6
         }}>
 

@@ -271,7 +271,7 @@ export default function FatturaDettaglioPage() {
         <button onClick={() => navigate(-1)}>← Indietro</button>
       </div>
 
-      <div style={{textAlign:"center",fontSize:12,color:"#555",margin:"0 0 8px"}}>Anteprima A4 verticale · Margini laterali 3 cm</div>
+      <div style={{textAlign:"center",fontSize:12,color:"#555",margin:"0 0 8px"}}>Anteprima A4 verticale · Margini laterali 2 cm</div>
       <div id="pdf">
 
         <header className="invoice-head">
@@ -303,7 +303,7 @@ export default function FatturaDettaglioPage() {
         <section className="invoice-section">
           <h3>Materiali</h3>
           <table className="invoice-table invoice-materials">
-            <colgroup><col style={{width:"8%"}}/><col style={{width:"19%"}}/><col/><col style={{width:"37%"}}/></colgroup>
+            <colgroup><col style={{width:"8%"}}/><col style={{width:"19%"}}/><col/><col style={{width:"33%"}}/></colgroup>
             <thead><tr><th className="invoice-number">Q.tà</th><th>Codice</th><th>Descrizione</th><th>Codice a barre</th></tr></thead>
             <tbody>{materiali.map((m,i)=><tr key={i}>
               <td className="invoice-number">{m.quantita}</td>
@@ -320,7 +320,7 @@ export default function FatturaDettaglioPage() {
         {`
           #pdf { background:white; box-sizing:border-box; margin:0 auto; color:#111; font-family:Arial,sans-serif; }
           @media screen {
-            #pdf { width:210mm; max-width:100%; min-height:297mm; padding:10mm min(30mm, 12vw); box-shadow:0 1px 5px #0002; }
+            #pdf { width:210mm; max-width:100%; min-height:297mm; padding:10mm min(20mm, 10vw); box-shadow:0 1px 5px #0002; }
             #pdf .invoice-barcode svg { width:55mm; max-width:100%; height:8mm; }
           }
           #pdf .invoice-head { display:flex; justify-content:space-between; align-items:flex-start; gap:18px; border-bottom:2px solid #222; padding-bottom:12px; margin-bottom:14px; }
@@ -337,11 +337,11 @@ export default function FatturaDettaglioPage() {
           #pdf .invoice-total { text-align:right; font-size:12px; margin-top:5px; }
           #pdf .invoice-barcode svg { margin:auto; }
           @media print {
-            @page { size:A4 portrait; margin:10mm 30mm; }
+            @page { size:A4 portrait; margin:10mm 20mm; }
             html,body { margin:0 !important; padding:0 !important; background:white !important; }
             body:has(#pdf) *:has(#pdf) { margin:0 !important; padding:0 !important; width:auto !important; max-width:none !important; min-height:0 !important; height:auto !important; overflow:visible !important; position:static !important; background:white !important; box-shadow:none !important; display:block !important; }
             body:has(#pdf) *:has(#pdf) > :not(:has(#pdf)):not(#pdf) { display:none !important; }
-            #pdf { position:static !important; box-sizing:border-box; width:100% !important; max-width:150mm !important; padding:0 !important; margin:0 auto !important; color:black !important; font-family:Arial,sans-serif; }
+            #pdf { position:static !important; box-sizing:border-box; width:100% !important; max-width:170mm !important; padding:0 !important; margin:0 auto !important; color:black !important; font-family:Arial,sans-serif; }
             #pdf .invoice-head { gap:4mm; padding-bottom:3mm; margin-bottom:4mm; break-inside:avoid; }
             #pdf .invoice-company, #pdf .invoice-meta { font-size:9pt; line-height:1.35; }
             #pdf .invoice-meta h2 { font-size:16pt; margin:0 0 2mm; }

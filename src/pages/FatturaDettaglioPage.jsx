@@ -278,110 +278,83 @@ export default function FatturaDettaglioPage() {
         padding: 30
       }}>
 
-        <div style={{ marginBottom: 20 }}>
-          <b>F.LLI BATTISTUZZI SNC</b><br />
-          Via S. Giuseppe, 44<br />
-          31015 Conegliano TV<br /><br />
-          info@fillibattistuzzi-impianti.com<br />
-          Tel: 0438 411691
-        </div>
+        <header className="invoice-head">
+          <div className="invoice-company">
+            <strong>F.LLI BATTISTUZZI SNC</strong><br />
+            Via S. Giuseppe, 44 · 31015 Conegliano TV<br />
+            info@fillibattistuzzi-impianti.com<br />
+            Tel: 0438 411691
+          </div>
+          <div className="invoice-meta">
+            <h2>FATTURA</h2>
+            <div><b>Data documento:</b> {formattaData(fattura?.data)}</div>
+            <div><b>Cliente:</b> {fattura?.cliente_nome}</div>
+          </div>
+        </header>
 
-        <h2 style={{ textAlign: "center" }}>FATTURA</h2>
-
-        <br />
-
-        <div><b>Data documento:</b> {formattaData(fattura?.data)}</div>
-        <div><b>Cliente:</b> {fattura?.cliente_nome}</div>
-
-        <br />
-
-        <div>
-          <b>Ore lavorate</b>
-
-          {operatori.map((o, i) => {
-            const dataPrec = i > 0 ? operatori[i - 1]?.data : null
-            const spazio = dataPrec && dataPrec !== o.data
-
-            return (
-              <div key={i} style={{
-                display: "grid",
-                gridTemplateColumns: "110px 1fr 180px 70px",
-                gap: 10,
-                marginTop: spazio ? 18 : 6,
-                borderBottom: "1px solid #ddd",
-                paddingBottom: 5
-              }}>
-                <span>{formattaData(o.data)}</span>
-                <span>{o.descrizione || "-"}</span>
-                <span>{o.operatore || "Operatore"}</span>
-                <b>{o.ore} h</b>
-              </div>
-            )
-          })}
-        </div>
-
-        <br />
-
-        <div>
-          <b>Materiali</b>
-
-          <table style={{
-            width: "100%",
-            marginTop: 10,
-            borderCollapse: "collapse"
-          }}>
-            <thead>
-              <tr style={{
-                textAlign: "left",
-                borderBottom: "2px solid #000"
-              }}>
-                <th style={{ width: 60 }}>Qta</th>
-                <th style={{ width: 145 }}>Codice</th>
-                <th>Descrizione</th>
-                <th style={{ width: 220 }}>Codice a barre</th>
-              </tr>
-            </thead>
-
-            <tbody>
-              {materiali.map((m, i) => (
-                <tr key={i} style={{
-                  borderBottom: "1px solid #ddd"
-                }}>
-                  <td>{m.quantita}</td>
-                  <td style={{ fontFamily: "monospace" }}>
-                    {m.codice || "-"}
-                  </td>
-                  <td>{m.materiale}</td>
-                  <td style={{padding:"5px 0 5px 8px"}}><BarcodeArticolo value={m.codice}/></td>
-                </tr>
-              ))}
-            </tbody>
+        <section className="invoice-section">
+          <h3>Ore lavorate</h3>
+          <table className="invoice-table invoice-hours">
+            <colgroup><col style={{width:"15%"}}/><col/><col style={{width:"19%"}}/><col style={{width:"9%"}}/></colgroup>
+            <thead><tr><th>Data</th><th>Descrizione intervento</th><th>Operatore</th><th className="invoice-number">Ore</th></tr></thead>
+            <tbody>{operatori.map((o,i)=><tr key={i}>
+              <td className="invoice-date">{formattaData(o.data)}</td><td>{o.descrizione||"-"}</td><td>{o.operatore||"Operatore"}</td><td className="invoice-number"><b>{o.ore} h</b></td>
+            </tr>)}</tbody>
           </table>
-        </div>
+          <div className="invoice-total">Totale ore: <b>{Number(operatori.reduce((n,o)=>n+Number(o.ore||0),0).toFixed(4))} h</b></div>
+        </section>
+
+        <section className="invoice-section">
+          <h3>Materiali</h3>
+          <table className="invoice-table invoice-materials">
+            <colgroup><col style={{width:"8%"}}/><col style={{width:"19%"}}/><col/><col style={{width:"32%"}}/></colgroup>
+            <thead><tr><th className="invoice-number">Q.tà</th><th>Codice</th><th>Descrizione</th><th>Codice a barre</th></tr></thead>
+            <tbody>{materiali.map((m,i)=><tr key={i}>
+              <td className="invoice-number">{m.quantita}</td>
+              <td className="invoice-code">{m.codice||"-"}</td>
+              <td>{m.materiale}</td>
+              <td className="invoice-barcode"><BarcodeArticolo value={m.codice}/></td>
+            </tr>)}</tbody>
+          </table>
+        </section>
 
       </div>
 
       <style>
         {`
+          #pdf .invoice-head { display:flex; justify-content:space-between; align-items:flex-start; gap:18px; border-bottom:2px solid #222; padding-bottom:12px; margin-bottom:14px; }
+          #pdf .invoice-company { font-size:12px; line-height:1.45; overflow-wrap:anywhere; }
+          #pdf .invoice-meta { text-align:right; font-size:12px; line-height:1.45; min-width:35%; }
+          #pdf .invoice-meta h2 { font-size:20px; margin:0 0 6px; }
+          #pdf .invoice-section { margin:12px 0 0; }
+          #pdf .invoice-section h3 { font-size:14px; margin:0 0 5px; }
+          #pdf .invoice-table { width:100%; table-layout:fixed; border-collapse:collapse; font-size:12px; }
+          #pdf .invoice-table th { text-align:left; border-bottom:1.5px solid #222; padding:5px 4px; background:#f3f4f6; }
+          #pdf .invoice-table td { border-bottom:1px solid #d5d5d5; padding:5px 4px; vertical-align:middle; overflow-wrap:anywhere; }
+          #pdf .invoice-table .invoice-number { text-align:right; white-space:nowrap; }
+          #pdf .invoice-code { font-family:monospace; font-size:11px; }
+          #pdf .invoice-total { text-align:right; font-size:12px; margin-top:5px; }
+          #pdf .invoice-barcode svg { margin:auto; }
           @media print {
-            @page { size: A4 landscape; margin: 10mm; }
-            #pdf tr { break-inside: avoid; page-break-inside: avoid; }
-            #pdf thead { display: table-header-group; }
-            #pdf { box-sizing: border-box; max-width: none !important; padding: 0 !important; margin: 0 !important; color: black !important; }
-            body * {
-              visibility: hidden;
-            }
-
-            #pdf, #pdf * {
-              visibility: visible;
-            }
-
-            #pdf {
-              position: absolute;
-              left: 0;
-              top: 0;
-              width: 100%;
-            }
+            @page { size:A4 portrait; margin:10mm; }
+            html,body { margin:0 !important; padding:0 !important; background:white !important; }
+            body:has(#pdf) *:has(#pdf) { margin:0 !important; padding:0 !important; width:auto !important; max-width:none !important; min-height:0 !important; height:auto !important; overflow:visible !important; position:static !important; background:white !important; box-shadow:none !important; display:block !important; }
+            body:has(#pdf) *:has(#pdf) > :not(:has(#pdf)):not(#pdf) { display:none !important; }
+            #pdf { position:static !important; box-sizing:border-box; width:100% !important; max-width:none !important; padding:0 !important; margin:0 !important; color:black !important; font-family:Arial,sans-serif; }
+            #pdf .invoice-head { gap:4mm; padding-bottom:3mm; margin-bottom:4mm; break-inside:avoid; }
+            #pdf .invoice-company, #pdf .invoice-meta { font-size:9pt; line-height:1.35; }
+            #pdf .invoice-meta h2 { font-size:16pt; margin:0 0 2mm; }
+            #pdf .invoice-section { margin-top:3mm; }
+            #pdf .invoice-section h3 { font-size:10.5pt; margin:0 0 1.2mm; break-after:avoid; page-break-after:avoid; }
+            #pdf .invoice-table { font-size:9pt; line-height:1.25; }
+            #pdf .invoice-table th { font-size:8.5pt; padding:1.6mm 1mm; }
+            #pdf .invoice-table td { padding:1.3mm 1mm; }
+            #pdf .invoice-code { font-size:8.3pt; }
+            #pdf .invoice-date { font-size:8.5pt; }
+            #pdf .invoice-barcode svg { width:55mm; max-width:100%; height:8mm; }
+            #pdf .invoice-total { font-size:9pt; margin-top:1.5mm; break-before:avoid; }
+            #pdf tr { break-inside:avoid; page-break-inside:avoid; }
+            #pdf thead { display:table-header-group; }
           }
         `}
       </style>

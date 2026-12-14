@@ -2,10 +2,13 @@ import { useEffect, useState } from "react"
 import { supabase } from "../supabaseClient"
 import { useNavigate } from "react-router-dom"
 import * as XLSX from "xlsx"
+import { leggiCodaStampa, salvaCodaStampa } from "./FatturaDettaglioPage"
 
 export default function StoricoFatturePage() {
 
   const [fatture, setFatture] = useState([])
+  const [coda,setCoda] = useState(leggiCodaStampa)
+  const [soloDaControllare,setSoloDaControllare] = useState(false)
   const [clienteFiltro, setClienteFiltro] = useState("")
   const [dataDa, setDataDa] = useState("")
   const [dataA, setDataA] = useState("")
@@ -49,7 +52,7 @@ export default function StoricoFatturePage() {
     const matchDataDa = dataDa ? dataFattura >= new Date(dataDa) : true
     const matchDataA = dataA ? dataFattura <= new Date(dataA) : true
 
-    return matchCliente && matchDataDa && matchDataA
+    return matchCliente && matchDataDa && matchDataA && (!soloDaControllare || !coda.includes(String(f.id)))
   })
 
   // EXCEL
@@ -201,6 +204,8 @@ export default function StoricoFatturePage() {
       return
     }
 
+    const nuovaCoda=leggiCodaStampa().filter(id=>id!==String(f.id))
+    if(salvaCodaStampa(nuovaCoda))setCoda(nuovaCoda)
     alert("✅ Fattura eliminata e interventi ripristinati")
 
     load()
@@ -209,6 +214,10 @@ export default function StoricoFatturePage() {
   return (
     <div style={{ padding: 20 }}>
       <h2>📜 Storico Fatture</h2>
+      <div style={{display:"flex",gap:10,flexWrap:"wrap",marginBottom:15}}>
+        <button onClick={()=>navigate("/fattura/stampa-multipla")} style={{background:"#198754",color:"white",fontWeight:700,padding:"10px 14px"}}>🖨 Pronte da stampare ({coda.length})</button>
+        <button onClick={()=>setSoloDaControllare(v=>!v)}>{soloDaControllare?"Mostra tutte":"Nascondi quelle in coda"}</button>
+      </div>
 
       {/* 🔍 FILTRI */}
       <div style={{
@@ -310,6 +319,7 @@ export default function StoricoFatturePage() {
           <div><b>Cliente:</b> {f.cliente_nome}</div>
           <div><b>Data:</b> {new Date(f.data).toLocaleDateString()}</div>
           <div><b>Stato:</b> {f.pagata ? "Pagata" : "Da pagare"}</div>
+          {coda.includes(String(f.id))&&<div style={{color:"#198754",fontWeight:700,marginTop:4}}>✓ Controllata · pronta da stampare</div>}
 
           <div style={{
             marginTop: 10,
@@ -319,7 +329,7 @@ export default function StoricoFatturePage() {
           }}>
 
             <button onClick={() => navigate(`/fattura/${f.id}`)} style={{background:"#245c96",color:"white",border:"1px solid #245c96",fontWeight:600}}>
-              👁 Controlla / Stampa
+              {coda.includes(String(f.id))?"👁 Rivedi":"👁 Controlla / Stampa"}
             </button>
 
             <button onClick={() => generaExcel(f)}>

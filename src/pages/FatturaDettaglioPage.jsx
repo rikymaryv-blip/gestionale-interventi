@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react"
-import { useParams, useNavigate, useSearchParams } from "react-router-dom"
+import { useEffect, useState } from "react"
+import { useParams, useNavigate } from "react-router-dom"
 import { supabase } from "../supabaseClient"
 import dayjs from "dayjs"
 import ExcelJS from "exceljs"
@@ -47,9 +47,6 @@ export default function FatturaDettaglioPage() {
 
   const { id } = useParams()
   const navigate = useNavigate()
-  const [params] = useSearchParams()
-  const stampaDiretta = params.get("stampa") === "1"
-  const stampato = useRef(false)
   const [errore, setErrore] = useState("")
   const [pronta, setPronta] = useState(false)
 
@@ -58,26 +55,11 @@ export default function FatturaDettaglioPage() {
 
   useEffect(() => {
     let attiva = true
-    stampato.current = false
     setPronta(false)
     setErrore("")
     load(() => attiva).catch(() => { if (attiva) setErrore("Impossibile caricare il documento. Riprova aggiornando la pagina.") })
     return () => { attiva = false }
   }, [id])
-
-  useEffect(() => {
-    if (!stampaDiretta || !pronta || !fattura || errore || stampato.current) return
-    let frame2
-    const frame1 = requestAnimationFrame(() => {
-      frame2 = requestAnimationFrame(() => {
-        if (stampato.current) return
-        stampato.current = true
-        window.focus()
-        window.print()
-      })
-    })
-    return () => { cancelAnimationFrame(frame1); if(frame2) cancelAnimationFrame(frame2) }
-  }, [stampaDiretta, pronta, fattura, errore])
 
   async function load(attiva) {
 
@@ -295,10 +277,11 @@ export default function FatturaDettaglioPage() {
       <div style={{ marginBottom: 20, display: "flex", gap: 10, flexWrap: "wrap" }}>
         <button disabled={!pronta} onClick={stampaPDF}>🖨 Stampa / PDF</button>
         <button disabled={!pronta} onClick={esportaExcel}>📥 Excel elegante</button>
-        <button onClick={() => navigate(-1)}>← Indietro</button>
+        <button onClick={() => navigate("/storico-fatture")}>← Storico fatture</button>
       </div>
 
       {!pronta && <p role="status">{errore || "Caricamento documento…"}</p>}
+      {pronta && <p style={{fontSize:13,color:"#555",margin:"0 0 10px"}}>Controlla il documento e premi Stampa / PDF quando è pronto. Gli interventi delle fatture già archiviate non si modificano da questa schermata.</p>}
       <div style={{textAlign:"center",fontSize:12,color:"#555",margin:"0 0 8px"}}>Anteprima A4 verticale · Margini laterali 1,5 cm</div>
       <div id="pdf">
 

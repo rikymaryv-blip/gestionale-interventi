@@ -286,7 +286,7 @@ export default function FatturaDettaglioPage() {
             Tel: 0438 411691
           </div>
           <div className="invoice-meta">
-            <h2>FATTURA</h2>
+            
             <div><b>Data documento:</b> {formattaData(fattura?.data)}</div>
             <div><b>Cliente:</b> {fattura?.cliente_nome}</div>
           </div>

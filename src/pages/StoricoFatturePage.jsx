@@ -52,12 +52,6 @@ export default function StoricoFatturePage() {
     return matchCliente && matchDataDa && matchDataA
   })
 
-  // PDF
-  function generaPDF(f) {
-    const scheda = window.open(`/fattura/${f.id}?stampa=1`, "_blank")
-    if (!scheda) navigate(`/fattura/${f.id}?stampa=1`)
-  }
-
   // EXCEL
   async function generaExcel(f) {
 
@@ -324,12 +318,8 @@ export default function StoricoFatturePage() {
             flexWrap: "wrap"
           }}>
 
-            <button onClick={() => navigate(`/fattura/${f.id}`)}>
-              👁 Apri
-            </button>
-
-            <button onClick={() => generaPDF(f)} style={{background:"#245c96",color:"white",border:"1px solid #245c96",fontWeight:600}}>
-              🖨 Stampa / PDF
+            <button onClick={() => navigate(`/fattura/${f.id}`)} style={{background:"#245c96",color:"white",border:"1px solid #245c96",fontWeight:600}}>
+              👁 Controlla / Stampa
             </button>
 
             <button onClick={() => generaExcel(f)}>

@@ -1,3 +1,4 @@
+import Foto220, {haFoto} from "./Foto220"
 import { useEffect, useState, useRef } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { supabase } from "../supabaseClient"
@@ -43,20 +44,23 @@ export default function PreferitiPage() {
     navigate(`/interventi?edit_id=${interventoId}`)
   }
 
+  const [limiteFoto,setLimiteFoto]=useState(100)
+  const [soloMancanti,setSoloMancanti]=useState(false)
+  const richiesta=useRef(0)
+  useEffect(()=>setLimiteFoto(100),[filtro1,filtro2,filtro3,filtro4,soloConPrezzo,soloMancanti])
   async function caricaPreferiti() {
-    const { data, error } = await supabase
-      .from("articoli_preferiti")
-      .select("*")
-      .order("ultimo_utilizzo", { ascending: false, nullsFirst: false })
-      .limit(1000)
-
-    if (error) {
-      console.error(error)
-      alert("Errore caricamento preferiti: " + error.message)
-      return
+    const turno=++richiesta.current
+    const righe=[]
+    for(let offset=0;;offset+=1000){
+      const {data,error}=await supabase.from("articoli_preferiti").select("*")
+        .order("ultimo_utilizzo",{ascending:false,nullsFirst:false})
+        .order("id").range(offset,offset+999)
+      if(turno!==richiesta.current)return
+      if(error){alert("Errore caricamento preferiti: "+error.message);return}
+      righe.push(...data)
+      if(data.length<1000)break
     }
-
-    setPreferiti(data || [])
+    setPreferiti(righe)
   }
 
   async function caricaMaterialiUsati() {
@@ -408,7 +412,9 @@ export default function PreferitiPage() {
     String(c.id) === String(carrelloSelezionatoId)
   )
 
+  const conFoto=preferiti.filter(p=>haFoto(p.codice)).length
   const preferitiFiltrati = preferiti.filter(p => {
+    if(soloMancanti && haFoto(p.codice))return false
     const testoCompleto = normalizzaTesto(`
       ${p.codice || ""}
       ${p.descrizione || ""}
@@ -602,6 +608,7 @@ export default function PreferitiPage() {
           setFiltro3("")
           setFiltro4("")
           setSoloConPrezzo(false)
+          setSoloMancanti(false)
           ref1.current?.focus()
         }}>
           Reset
@@ -626,10 +633,12 @@ export default function PreferitiPage() {
       </div>
 
       <div ref={risultatiRef} style={{ marginTop: 10 }}>
+        {preferiti.length>0 && <div style={{marginBottom:10}}>Foto disponibili <b>{conFoto} / {preferiti.length}</b> · {(100*conFoto/preferiti.length).toLocaleString('it-IT',{maximumFractionDigits:2})}%
+          <label style={{marginLeft:14}}><input type="checkbox" checked={soloMancanti} onChange={e=>setSoloMancanti(e.target.checked)}/> Solo senza foto</label></div>}
         Risultati: <b>{preferitiFiltrati.length}</b>
       </div>
 
-      {preferitiFiltrati.map(item => {
+      {preferitiFiltrati.slice(0,limiteFoto).map(item => {
         const usato = preferitoGiaUsato(item)
         const origine = item.ultimo_utilizzo ? "DDT" : "CARRELLO"
 
@@ -647,7 +656,7 @@ export default function PreferitiPage() {
           }}>
             <div style={{ flex: 1, minWidth: 260 }}>
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                <b>{item.codice || "-"}</b>
+                <Foto220 codice={item.codice} size={64}/><b>{item.codice || "-"}</b>
 
                 <span style={{
                   background: usato ? "#198754" : "#6c757d",
@@ -707,6 +716,7 @@ export default function PreferitiPage() {
           </div>
         )
       })}
+      {limiteFoto<preferitiFiltrati.length && <button onClick={()=>setLimiteFoto(n=>n+100)}>Mostra altri 100</button>}
     </div>
   )
 }

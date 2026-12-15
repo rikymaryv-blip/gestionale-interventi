@@ -1,3 +1,4 @@
+import Foto220 from "./Foto220"
 import Catalogo220 from "./Catalogo220"
 import Acti9 from "./Acti9"
 import { useEffect, useState, useRef } from "react"
@@ -2628,7 +2629,7 @@ export default function CarrelliPage() {
                       </div>
 
                       <div>
-                        <b>{a.codice}</b>
+                        <Foto220 codice={a.codice}/><b>{a.codice}</b>
                         {a.produttore && (
                           <div style={{ fontSize: 12, color: "#555" }}>{a.produttore}</div>
                         )}
@@ -2688,11 +2689,11 @@ export default function CarrelliPage() {
                       padding: "6px 0"
                     }}
                   >
-                    <input
+                    <div><Foto220 codice={r.codice} size={42}/><input
                       value={r.codice || ""}
                       onChange={(e) => aggiornaRigaNuovoCarrello(r.temp_id, "codice", e.target.value)}
-                      style={{ padding: 6, border: "1px solid #ccc", borderRadius: 4 }}
-                    />
+                      style={{ width:"100%",boxSizing:"border-box",padding: 6, border: "1px solid #ccc", borderRadius: 4 }}
+                    /></div>
 
                     <input
                       value={r.descrizione || ""}
@@ -3110,12 +3111,12 @@ export default function CarrelliPage() {
                     />
                     {isMobile ? (
                       <div style={{ minWidth: 0 }}>
-                        <div style={{ fontWeight: 750, overflowWrap: "anywhere" }}>{r.codice || "Senza codice"}</div>
+                        <div style={{ fontWeight: 750, overflowWrap: "anywhere" }}><Foto220 codice={r.codice} size={44}/>{r.codice || "Senza codice"}</div>
                         <div style={{ fontSize: 14, marginTop: 2, overflowWrap: "anywhere" }}>{r.descrizione || ""}</div>
                       </div>
                     ) : (
                       <>
-                        <div style={{ fontWeight: 750, overflowWrap: "anywhere" }}>{r.codice || "Senza codice"}</div>
+                        <div style={{ fontWeight: 750, overflowWrap: "anywhere" }}><Foto220 codice={r.codice} size={44}/>{r.codice || "Senza codice"}</div>
                         <div style={{ overflowWrap: "anywhere" }}>{r.descrizione || ""}</div>
                       </>
                     )}
@@ -3292,7 +3293,7 @@ export default function CarrelliPage() {
 
                       <div style={{ flex: "1 1 420px", minWidth: 0 }}>
                         <div>
-                          <b>{a.codice || "Senza codice"}</b> — {a.descrizione || "Senza descrizione"}
+                          <Foto220 codice={a.codice}/><b>{a.codice || "Senza codice"}</b> — {a.descrizione || "Senza descrizione"}
                         </div>
                         <div style={{ marginTop: 3, fontSize: 12, color: "#666" }}>
                           Usato {Number(a.volte_usato || 0)} volte
@@ -3798,7 +3799,7 @@ export default function CarrelliPage() {
                     }}
                   />
 
-                  <input
+                  <Foto220 codice={r.codice}/><input
                     value={r.codice || ""}
                     onChange={(e) =>
                       aggiornaCampoRiga(rigaId, "codice", e.target.value)

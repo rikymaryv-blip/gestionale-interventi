@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useParams, useNavigate } from "react-router-dom"
 import { supabase } from "../supabaseClient"
 import dayjs from "dayjs"
@@ -103,7 +103,7 @@ function TabellaMateriali({materiali}){
     </tr>)}</tbody>
   </table>
 }
-function InvoiceBody({fattura,righe}) {
+function InvoiceBody({fattura,righe,onModifica}) {
   const operatori=riepilogoOperatori(righe), interventi=raggruppaInterventi(righe)
   return <article className="invoice-document">
         <header className="invoice-head">
@@ -134,11 +134,13 @@ function InvoiceBody({fattura,righe}) {
           <h3>Dettaglio interventi</h3>
           {interventi.map(g=>{
             const ore=riepilogoOperatori(g.righe), materiali=righeMateriali(g.righe)
-            return <section className="invoice-intervento" key={g.key}>
+            const interventoId=g.righe[0]?.intervento_id
+            return <section className="invoice-intervento" key={g.key} id={onModifica&&interventoId!=null?"intervento-stampa-"+interventoId:undefined}>
               <div className="invoice-intervento-head">
+                <div className="invoice-intervento-info">
                 <div className="invoice-intervento-meta">
                   <b>{formattaData(g.data)}</b>
-                  {g.cantiere&&<span>Cantiere: <b>{g.cantiere}</b></span>}
+                  {g.cantiere&&<span className="invoice-cantiere">Cantiere: <b>{g.cantiere}</b></span>}
                   {g.nonCollegato&&<span>Riga storica senza collegamento</span>}
                 </div>
                 <div className="invoice-intervento-desc">{g.descrizione||"Intervento"}</div>
@@ -146,8 +148,10 @@ function InvoiceBody({fattura,righe}) {
                   <b>Ore:</b> {ore.map(o=>o.nome+" "+o.ore+" h").join(" · ")} <strong>— Totale {totaleOre(g.righe)} h</strong>
                 </div>}
                 {!ore.length&&<div className="invoice-intervento-ore">Nessuna ora registrata</div>}
-                {materiali.length>0&&<div className="invoice-material-label">Materiali utilizzati</div>}
+                </div>
+                {onModifica&&interventoId!=null&&<button type="button" className="invoice-edit-button" disabled={!!fattura?.pagata} title={fattura?.pagata?"Fattura pagata: modifica bloccata":"Modifica questo intervento"} onClick={()=>onModifica(interventoId)}>✏️ Modifica intervento</button>}
               </div>
+              {materiali.length>0&&<div className="invoice-material-label">Materiali utilizzati</div>}
               {materiali.length>0?<TabellaMateriali materiali={materiali}/>:<div className="invoice-no-material">Nessun materiale registrato</div>}
             </section>
           })}
@@ -164,6 +168,11 @@ function InvoiceStyles() {
             #pdf .invoice-document { box-sizing:border-box; width:100%; min-height:297mm; padding:10mm min(15mm, 8vw); background:white; box-shadow:0 1px 5px #0002; }
             #pdf .invoice-document + .invoice-document { margin-top:16px; }
             #pdf .invoice-barcode svg { width:55mm; max-width:100%; height:8mm; }
+            #pdf .invoice-intervento-head { display:flex; align-items:center; gap:12px; justify-content:space-between; flex-wrap:wrap; }
+            #pdf .invoice-intervento-info { flex:1 1 200px; min-width:0; }
+            #pdf .invoice-edit-button { flex:0 0 auto; margin-left:auto; padding:7px 10px; border:1px solid #1e5290; border-radius:6px; background:#e8f1ff; color:#184b85; font-size:12px; font-weight:600; cursor:pointer; }
+            #pdf .invoice-edit-button:disabled { opacity:.5; cursor:not-allowed; }
+            #pdf .invoice-intervento { scroll-margin-top:85px; }
           }
           #pdf .invoice-head { display:flex; justify-content:space-between; align-items:flex-start; gap:18px; border-bottom:2px solid #222; padding-bottom:12px; margin-bottom:14px; }
           #pdf .invoice-company { font-size:12px; line-height:1.45; overflow-wrap:anywhere; }
@@ -182,6 +191,7 @@ function InvoiceStyles() {
           #pdf .invoice-intervento { margin:12px 0 0; border-top:1px solid #777; padding-top:7px; }
           #pdf .invoice-intervento-head { break-inside:avoid; page-break-inside:avoid; break-after:avoid; page-break-after:avoid; }
           #pdf .invoice-intervento-meta { display:flex; flex-wrap:wrap; gap:4px 14px; align-items:baseline; font-size:12px; }
+          #pdf .invoice-cantiere { font-weight:600; }
           #pdf .invoice-intervento-desc { font-weight:600; font-size:13px; white-space:pre-wrap; overflow-wrap:anywhere; margin:4px 0; }
           #pdf .invoice-intervento-ore { font-size:12px; margin:3px 0; overflow-wrap:anywhere; }
           #pdf .invoice-material-label { font-weight:600; font-size:11px; margin-top:5px; }
@@ -203,6 +213,8 @@ function InvoiceStyles() {
             #pdf .invoice-code { font-size:8.3pt; }
             #pdf .invoice-date { font-size:8.5pt; }
             #pdf .invoice-intervento { margin-top:3mm; padding-top:2mm; }
+            #pdf .invoice-edit-button { display:none !important; }
+            #pdf .invoice-intervento-head { display:block; }
             #pdf .invoice-intervento-meta, #pdf .invoice-intervento-ore { font-size:9pt; }
             #pdf .invoice-intervento-desc { font-size:9.5pt; margin:1mm 0; }
             #pdf .invoice-material-label, #pdf .invoice-no-material { font-size:8.5pt; }
@@ -424,6 +436,18 @@ function FatturaSingola() {
   const [pronta, setPronta] = useState(false)
   const [inCoda,setInCoda]=useState(()=>leggiCodaStampa().includes(String(id)))
   const [interventoEdit,setInterventoEdit]=useState(null)
+  const ritornoIntervento=useRef(null)
+  function apriModifica(idIntervento){
+    ritornoIntervento.current=idIntervento
+    setInterventoEdit(idIntervento)
+    window.scrollTo(0,0)
+  }
+  useEffect(()=>{
+    if(interventoEdit==null&&pronta&&ritornoIntervento.current!=null){
+      const target=document.getElementById("intervento-stampa-"+ritornoIntervento.current)
+      if(target){target.scrollIntoView({block:"start"});ritornoIntervento.current=null}
+    }
+  },[interventoEdit,pronta])
   const [pending,setPending]=useState(()=>pendenti().includes(String(id)))
 
   const [fattura, setFattura] = useState(null)
@@ -668,15 +692,16 @@ function FatturaSingola() {
       {!pronta && <p role="status">{errore || "Caricamento documento…"}</p>}
       {pronta && <p style={{fontSize:13,color:"#555",margin:"0 0 10px"}}>Controlla il documento, modifica gli interventi se necessario e aggiungilo alla lista di stampa quando è pronto.</p>}
       {pending&&<p role="alert" style={{color:"#a22"}}>Revisione non completata: riapri l’intervento e salva prima di stampare.</p>}
-      {pronta&&<section style={{background:"#fff",border:"1px solid #d5dbe2",padding:12,borderRadius:8,marginBottom:16}}>
+      {pronta&&fattura?.pagata&&<p>Fattura pagata: gli interventi sono protetti dalle modifiche.</p>}
+      {pronta&&pending&&<section style={{background:"#fff",border:"1px solid #d5dbe2",padding:12,borderRadius:8,marginBottom:16}}>
         <h3 style={{marginTop:0}}>Interventi collegati ({interventiCollegati.length})</h3>
         {fattura?.pagata&&<p>Fattura pagata: gli interventi sono protetti dalle modifiche.</p>}
-        {interventiCollegati.map(i=><div key={i.intervento_id} style={{display:"flex",alignItems:"center",gap:10,padding:"8px 0",borderTop:"1px solid #ddd",flexWrap:"wrap"}}><div style={{flex:1,minWidth:180}}><b>{formattaData(i.data)}</b> · {i.descrizione||"Intervento"}</div><button disabled={!!fattura?.pagata} style={{background:"#245c96",color:"white"}} onClick={()=>setInterventoEdit(i.intervento_id)}>✏️ Modifica intervento</button></div>)}
+        {interventiCollegati.map(i=><div key={i.intervento_id} style={{display:"flex",alignItems:"center",gap:10,padding:"8px 0",borderTop:"1px solid #ddd",flexWrap:"wrap"}}><div style={{flex:1,minWidth:180}}><b>{formattaData(i.data)}</b> · {i.descrizione||"Intervento"}</div><button disabled={!!fattura?.pagata} style={{background:"#245c96",color:"white"}} onClick={()=>apriModifica(i.intervento_id)}>✏️ Modifica intervento</button></div>)}
         {!interventiCollegati.length&&<p>Nessun intervento collegato al documento.</p>}
       </section>}
       <div style={{textAlign:"center",fontSize:12,color:"#555",margin:"0 0 8px"}}>Anteprima A4 verticale · Margini laterali 1,5 cm</div>
       {!pending&&<div id="pdf">
-        <InvoiceBody fattura={fattura} righe={righe}/>
+        <InvoiceBody fattura={fattura} righe={righe} onModifica={pronta?apriModifica:undefined}/>
       </div>}
 
       <InvoiceStyles/>

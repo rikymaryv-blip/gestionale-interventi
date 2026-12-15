@@ -137,7 +137,6 @@ function InvoiceBody({fattura,righe,onModifica}) {
             const interventoId=g.righe[0]?.intervento_id
             return <section className="invoice-intervento" key={g.key} id={onModifica&&interventoId!=null?"intervento-stampa-"+interventoId:undefined}>
               <div className="invoice-intervento-head">
-                <div className="invoice-intervento-info">
                 <div className="invoice-intervento-titolo">
                 <div className="invoice-intervento-meta">
                   <b className="invoice-intervento-giorno">{formattaData(g.data)}</b>
@@ -146,6 +145,8 @@ function InvoiceBody({fattura,righe,onModifica}) {
                 </div>
                 <div className="invoice-intervento-desc">{g.descrizione||"Intervento"}</div>
                 </div>
+                <div className="invoice-intervento-dettagli">
+                <div className="invoice-intervento-info">
                 {ore.length>0&&<div className="invoice-operatori" aria-label="Operatori e ore lavorate">
                   {ore.map(o=><div key={o.nome} className="invoice-operatore-riga">
                     <span className="invoice-operatore-nome">{o.nome}</span>
@@ -155,6 +156,7 @@ function InvoiceBody({fattura,righe,onModifica}) {
                 {!ore.length&&<div className="invoice-intervento-ore">Nessuna ora registrata</div>}
                 </div>
                 {onModifica&&interventoId!=null&&<button type="button" className="invoice-edit-button" disabled={!!fattura?.pagata} title={fattura?.pagata?"Fattura pagata: modifica bloccata":"Modifica questo intervento"} onClick={()=>onModifica(interventoId)}>✏️ Modifica intervento</button>}
+                </div>
               </div>
               {materiali.length>0&&<div className="invoice-material-label">Materiali utilizzati</div>}
               {materiali.length>0?<TabellaMateriali materiali={materiali}/>:<div className="invoice-no-material">Nessun materiale registrato</div>}
@@ -173,7 +175,7 @@ function InvoiceStyles() {
             #pdf .invoice-document { box-sizing:border-box; width:100%; min-height:297mm; padding:10mm min(15mm, 8vw); background:white; box-shadow:0 1px 5px #0002; }
             #pdf .invoice-document + .invoice-document { margin-top:16px; }
             #pdf .invoice-barcode svg { width:55mm; max-width:100%; height:8mm; }
-            #pdf .invoice-intervento-head { display:flex; align-items:center; gap:12px; justify-content:space-between; flex-wrap:wrap; }
+            #pdf .invoice-intervento-dettagli { display:flex; align-items:center; gap:12px; justify-content:space-between; flex-wrap:wrap; }
             #pdf .invoice-intervento-info { flex:1 1 200px; min-width:0; }
             #pdf .invoice-edit-button { flex:0 0 auto; margin-left:auto; padding:7px 10px; border:1px solid #1e5290; border-radius:6px; background:#e8f1ff; color:#184b85; font-size:12px; font-weight:600; cursor:pointer; }
             #pdf .invoice-edit-button:disabled { opacity:.5; cursor:not-allowed; }
@@ -193,11 +195,11 @@ function InvoiceStyles() {
           #pdf .invoice-total { text-align:right; font-size:12px; margin-top:5px; }
           #pdf .invoice-barcode svg { margin:auto; }
           #pdf .invoice-summary tfoot td { border-top:1.5px solid #222; background:#f3f4f6; }
-          #pdf .invoice-intervento { margin:12px 0 0; border-top:1px solid #777; padding-top:7px; }
+          #pdf .invoice-intervento { margin:12px 0 0; padding-top:0; }
           #pdf .invoice-intervento-head { break-inside:avoid; page-break-inside:avoid; break-after:avoid; page-break-after:avoid; }
           #pdf .invoice-intervento-meta { display:flex; flex-wrap:wrap; gap:4px 14px; align-items:baseline; font-size:12px; }
           #pdf .invoice-cantiere { font-weight:600; }
-          #pdf .invoice-intervento-titolo { background:#edf0f3; border-left:3px solid #505a64; padding:6px 9px; margin-bottom:5px; border-radius:2px; }
+          #pdf .invoice-intervento-titolo { background:#f3f4f6; border-top:1.5px solid #222; border-bottom:1px solid #d5d5d5; padding:5px 4px; margin-bottom:5px; box-sizing:border-box; width:100%; }
           #pdf .invoice-intervento-giorno { font-size:15px; font-weight:800; color:#111; }
           #pdf .invoice-intervento-desc { font-weight:800; font-size:15px; line-height:1.35; white-space:pre-wrap; overflow-wrap:anywhere; margin:3px 0 0; color:#111; }
           #pdf .invoice-intervento-ore { font-size:12px; margin:3px 0; overflow-wrap:anywhere; }
@@ -223,14 +225,14 @@ function InvoiceStyles() {
             #pdf .invoice-table td { padding:1.3mm 1mm; }
             #pdf .invoice-code { font-size:8.3pt; }
             #pdf .invoice-date { font-size:8.5pt; }
-            #pdf .invoice-intervento { margin-top:3mm; padding-top:2mm; }
+            #pdf .invoice-intervento { margin-top:3mm; padding-top:0; }
             #pdf .invoice-edit-button { display:none !important; }
             #pdf .invoice-intervento-head { display:block; }
             #pdf .invoice-intervento-meta, #pdf .invoice-intervento-ore { font-size:9pt; }
             #pdf .invoice-operatori { max-width:77mm; margin:1.3mm 0 1mm; }
             #pdf .invoice-operatore-riga { font-size:10.5pt; padding:.45mm 0; break-inside:avoid; }
             #pdf .invoice-operatore-ore { min-width:13mm; }
-            #pdf .invoice-intervento-titolo { padding:1.5mm 2mm; margin-bottom:1mm; border-left:1mm solid #555; background:#edf0f3; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+            #pdf .invoice-intervento-titolo { padding:1.3mm 1mm; margin-bottom:1mm; background:#f3f4f6; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
             #pdf .invoice-intervento-giorno { font-size:11pt; font-weight:800; }
             #pdf .invoice-intervento-desc { font-size:11pt; font-weight:800; margin:.6mm 0 0; }
             #pdf .invoice-material-label, #pdf .invoice-no-material { font-size:8.5pt; }

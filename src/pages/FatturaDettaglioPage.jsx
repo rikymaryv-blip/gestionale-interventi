@@ -66,8 +66,45 @@ function righeOre(righe) {
 function righeMateriali(righe) {
   return righe.filter(r=>r.quantita).sort((a,b)=>String(a.materiale||"").localeCompare(String(b.materiale||"")))
 }
+function totaleOre(righe){
+  return Number(righe.reduce((n,r)=>n+Number(r.ore||0),0).toFixed(4))
+}
+function riepilogoOperatori(righe){
+  const map=new Map()
+  for(const r of righeOre(righe)){
+    const nome=r.operatore||"Operatore"
+    map.set(nome,(map.get(nome)||0)+Number(r.ore||0))
+  }
+  return [...map.entries()].sort(([a],[b])=>a.localeCompare(b,"it")).map(([nome,ore])=>({nome,ore:Number(ore.toFixed(4))}))
+}
+function raggruppaInterventi(righe){
+  const map=new Map()
+  for(const r of righe){
+    // L'ID è il collegamento effettivo: non fondere interventi distinti dello stesso giorno.
+    // Per le vecchie righe senza ID non è possibile ricostruire il collegamento con certezza.
+    const key=r.intervento_id!=null?"id:"+String(r.intervento_id):"non-collegato:"+String(r.id??map.size)
+    if(!map.has(key))map.set(key,{key,data:r.data,descrizione:r.descrizione||"",cantiere:r.cantiere_stampa||"",nonCollegato:r.intervento_id==null,righe:[]})
+    const g=map.get(key)
+    if(!g.descrizione&&r.descrizione)g.descrizione=r.descrizione
+    if(!g.cantiere&&r.cantiere_stampa)g.cantiere=r.cantiere_stampa
+    g.righe.push(r)
+  }
+  return [...map.values()].sort((a,b)=>String(a.data||"").localeCompare(String(b.data||""))||a.key.localeCompare(b.key,"it",{numeric:true}))
+}
+function TabellaMateriali({materiali}){
+  return <table className="invoice-table invoice-materials">
+    <colgroup><col style={{width:"8%"}}/><col style={{width:"19%"}}/><col/><col style={{width:"33%"}}/></colgroup>
+    <thead><tr><th className="invoice-number">Q.tà</th><th>Codice</th><th>Descrizione</th><th>Codice a barre</th></tr></thead>
+    <tbody>{materiali.map((m,i)=><tr key={m.id??i}>
+      <td className="invoice-number">{m.quantita}</td>
+      <td className="invoice-code">{m.codice||"-"}</td>
+      <td>{m.materiale}</td>
+      <td className="invoice-barcode"><BarcodeArticolo value={m.codice}/></td>
+    </tr>)}</tbody>
+  </table>
+}
 function InvoiceBody({fattura,righe}) {
-  const operatori=righeOre(righe), materiali=righeMateriali(righe)
+  const operatori=riepilogoOperatori(righe), interventi=raggruppaInterventi(righe)
   return <article className="invoice-document">
         <header className="invoice-head">
           <div className="invoice-company">
@@ -83,30 +120,38 @@ function InvoiceBody({fattura,righe}) {
           </div>
         </header>
 
-        <section className="invoice-section">
-          <h3>Ore lavorate</h3>
-          <table className="invoice-table invoice-hours">
-            <colgroup><col style={{width:"15%"}}/><col/><col style={{width:"19%"}}/><col style={{width:"9%"}}/></colgroup>
-            <thead><tr><th>Data</th><th>Descrizione intervento</th><th>Operatore</th><th className="invoice-number">Ore</th></tr></thead>
-            <tbody>{operatori.map((o,i)=><tr key={i}>
-              <td className="invoice-date">{formattaData(o.data)}</td><td>{o.descrizione||"-"}</td><td>{o.operatore||"Operatore"}</td><td className="invoice-number"><b>{o.ore} h</b></td>
-            </tr>)}</tbody>
+        <section className="invoice-section invoice-summary">
+          <h3>Riepilogo ore lavorate</h3>
+          <table className="invoice-table">
+            <colgroup><col/><col style={{width:"24%"}}/></colgroup>
+            <thead><tr><th>Operatore</th><th className="invoice-number">Totale ore</th></tr></thead>
+            <tbody>{operatori.map(o=><tr key={o.nome}><td>{o.nome}</td><td className="invoice-number">{o.ore} h</td></tr>)}</tbody>
+            <tfoot><tr><td><b>TOTALE ORE</b></td><td className="invoice-number"><b>{totaleOre(righe)} h</b></td></tr></tfoot>
           </table>
-          <div className="invoice-total">Totale ore: <b>{Number(operatori.reduce((n,o)=>n+Number(o.ore||0),0).toFixed(4))} h</b></div>
         </section>
 
         <section className="invoice-section">
-          <h3>Materiali</h3>
-          <table className="invoice-table invoice-materials">
-            <colgroup><col style={{width:"8%"}}/><col style={{width:"19%"}}/><col/><col style={{width:"33%"}}/></colgroup>
-            <thead><tr><th className="invoice-number">Q.tà</th><th>Codice</th><th>Descrizione</th><th>Codice a barre</th></tr></thead>
-            <tbody>{materiali.map((m,i)=><tr key={i}>
-              <td className="invoice-number">{m.quantita}</td>
-              <td className="invoice-code">{m.codice||"-"}</td>
-              <td>{m.materiale}</td>
-              <td className="invoice-barcode"><BarcodeArticolo value={m.codice}/></td>
-            </tr>)}</tbody>
-          </table>
+          <h3>Dettaglio interventi</h3>
+          {interventi.map(g=>{
+            const ore=riepilogoOperatori(g.righe), materiali=righeMateriali(g.righe)
+            return <section className="invoice-intervento" key={g.key}>
+              <div className="invoice-intervento-head">
+                <div className="invoice-intervento-meta">
+                  <b>{formattaData(g.data)}</b>
+                  {g.cantiere&&<span>Cantiere: <b>{g.cantiere}</b></span>}
+                  {g.nonCollegato&&<span>Riga storica senza collegamento</span>}
+                </div>
+                <div className="invoice-intervento-desc">{g.descrizione||"Intervento"}</div>
+                {ore.length>0&&<div className="invoice-intervento-ore">
+                  <b>Ore:</b> {ore.map(o=>o.nome+" "+o.ore+" h").join(" · ")} <strong>— Totale {totaleOre(g.righe)} h</strong>
+                </div>}
+                {!ore.length&&<div className="invoice-intervento-ore">Nessuna ora registrata</div>}
+                {materiali.length>0&&<div className="invoice-material-label">Materiali utilizzati</div>}
+              </div>
+              {materiali.length>0?<TabellaMateriali materiali={materiali}/>:<div className="invoice-no-material">Nessun materiale registrato</div>}
+            </section>
+          })}
+          {!interventi.length&&<p>Nessun intervento registrato.</p>}
         </section>
 
   </article>
@@ -133,6 +178,14 @@ function InvoiceStyles() {
           #pdf .invoice-code { font-family:monospace; font-size:11px; }
           #pdf .invoice-total { text-align:right; font-size:12px; margin-top:5px; }
           #pdf .invoice-barcode svg { margin:auto; }
+          #pdf .invoice-summary tfoot td { border-top:1.5px solid #222; background:#f3f4f6; }
+          #pdf .invoice-intervento { margin:12px 0 0; border-top:1px solid #777; padding-top:7px; }
+          #pdf .invoice-intervento-head { break-inside:avoid; page-break-inside:avoid; break-after:avoid; page-break-after:avoid; }
+          #pdf .invoice-intervento-meta { display:flex; flex-wrap:wrap; gap:4px 14px; align-items:baseline; font-size:12px; }
+          #pdf .invoice-intervento-desc { font-weight:600; font-size:13px; white-space:pre-wrap; overflow-wrap:anywhere; margin:4px 0; }
+          #pdf .invoice-intervento-ore { font-size:12px; margin:3px 0; overflow-wrap:anywhere; }
+          #pdf .invoice-material-label { font-weight:600; font-size:11px; margin-top:5px; }
+          #pdf .invoice-no-material { font-size:11px; color:#555; padding:2px 0; }
           @media print {
             @page { size:A4 portrait; margin:10mm 15mm; }
             html,body { margin:0 !important; padding:0 !important; background:white !important; }
@@ -149,6 +202,12 @@ function InvoiceStyles() {
             #pdf .invoice-table td { padding:1.3mm 1mm; }
             #pdf .invoice-code { font-size:8.3pt; }
             #pdf .invoice-date { font-size:8.5pt; }
+            #pdf .invoice-intervento { margin-top:3mm; padding-top:2mm; }
+            #pdf .invoice-intervento-meta, #pdf .invoice-intervento-ore { font-size:9pt; }
+            #pdf .invoice-intervento-desc { font-size:9.5pt; margin:1mm 0; }
+            #pdf .invoice-material-label, #pdf .invoice-no-material { font-size:8.5pt; }
+            #pdf .invoice-intervento .invoice-table { margin-top:1mm; }
+            #pdf .invoice-summary { break-inside:avoid; }
             #pdf .invoice-barcode svg { width:55mm; max-width:100%; height:8mm; }
             #pdf .invoice-total { font-size:9pt; margin-top:1.5mm; break-before:avoid; }
             #pdf .invoice-document + .invoice-document { break-before:page; page-break-before:always; }
@@ -163,8 +222,18 @@ async function caricaRigheStampa(id) {
     const {data,error}=await supabase.from("fatture_righe").select("*").eq("fattura_id",id).order("id").range(offset,offset+499)
     if(error) throw error
     rows.push(...(data||[]))
-    if(!data || data.length<500) return rows
+    if(!data || data.length<500) break
   }
+  // Il cantiere non è memorizzato nella copia storica delle righe:
+  // recupera il nome dall'intervento collegato, senza alterare ore o materiali storici.
+  const ids=[...new Set(rows.filter(r=>r.intervento_id!=null).map(r=>r.intervento_id))]
+  const cantieri=new Map()
+  for(let p=0;p<ids.length;p+=100){
+    const {data,error}=await supabase.from("interventi").select("id,cantieri(nome)").in("id",ids.slice(p,p+100))
+    if(error){console.warn("Cantiere non disponibile per la stampa",error.message);continue}
+    for(const i of data||[])if(i.cantieri?.nome)cantieri.set(String(i.id),i.cantieri.nome)
+  }
+  return rows.map(r=>({...r,cantiere_stampa:cantieri.get(String(r.intervento_id))||""}))
 }
 
 const PENDING_KEY="220v.fatture.modifica-pendente.v1"

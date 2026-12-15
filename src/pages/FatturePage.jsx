@@ -46,6 +46,14 @@ export default function FatturePage() {
   const [avviso,setAvviso]=useState("")
   const [giaFatturati,setGiaFatturati]=useState(0)
   const [ricerca,setRicerca]=useState("")
+  const [mese,setMese]=useState("")
+  const nelMese=i=>!mese||String(i.data||"").slice(0,7)===mese
+  function cambiaMese(val){
+    if(val===mese)return
+    setMese(val)
+    setSelezionati({})
+    setAvviso("")
+  }
   const navigate = useNavigate()
 
   useEffect(() => {
@@ -99,7 +107,7 @@ export default function FatturePage() {
   }
 
   function selezionaTuttiCliente(cliente) {
-    const lista = clientiMap[cliente] || []
+    const lista = (clientiMap[cliente] || []).filter(nelMese)
     const tuttiId = lista.map((i) => i.id)
 
     setSelezionati((prev) => ({
@@ -115,13 +123,14 @@ export default function FatturePage() {
     }))
   }
 
-  const gruppiSelezionati=Object.entries(clientiMap).map(([key,items])=>({
+  const gruppiDelMese=Object.entries(clientiMap).map(([key,items])=>[key,items.filter(nelMese)]).filter(([,items])=>items.length>0)
+  const gruppiSelezionati=gruppiDelMese.map(([key,items])=>({
     key,nome:nomeCliente(items),lista:items.filter(i=>(selezionati[key]||[]).includes(i.id))
   })).filter(g=>g.lista.length)
   const gruppiReview=reviewCliente===TUTTI_CLIENTI?gruppiSelezionati:gruppiSelezionati.filter(g=>g.key===reviewCliente)
   const review=gruppiReview.flatMap(g=>g.lista.map(i=>({...i,gruppoKey:g.key,nomeCliente:g.nome})))
   const totaleSelezionati=gruppiSelezionati.reduce((n,g)=>n+g.lista.length,0)
-  const visibili=Object.entries(clientiMap).filter(([,items])=>nomeCliente(items).toLowerCase().includes(ricerca.trim().toLowerCase()))
+  const visibili=gruppiDelMese.filter(([,items])=>nomeCliente(items).toLowerCase().includes(ricerca.trim().toLowerCase()))
   function selezionaVisibili(){
     setSelezionati(old=>({...old,...Object.fromEntries(visibili.map(([key,items])=>[key,items.map(i=>i.id)]))}))
   }
@@ -210,6 +219,7 @@ export default function FatturePage() {
     </div>
     <div style={{background:"white",padding:16,border:"1px solid #ccc",borderRadius:8}}>
       <h2 style={{marginTop:0}}>{reviewCliente===TUTTI_CLIENTI?"Controllo fatture di tutti i clienti":gruppiReview[0]?.nome||"Controllo fattura"}</h2>
+      {mese&&<p><b>Periodo interventi:</b> {new Date(Number(mese.slice(0,4)),Number(mese.slice(5,7))-1,1).toLocaleDateString("it-IT",{month:"long",year:"numeric"})}</p>}
       <p>Anteprima non definitiva · {gruppiReview.length} fatture separate · {review.length} interventi · {review.reduce((sum,i)=>sum+(i.ore_operatori||[]).reduce((n,o)=>n+Number(o.ore||0),0),0)} ore</p>
       <p style={{color:"#555"}}>Controlla ogni intervento. Puoi correggere descrizione, data, operatori, ore e materiali prima di creare la fattura.</p>
       {avviso&&<p role="status">{avviso}</p>}
@@ -239,7 +249,7 @@ export default function FatturePage() {
   return (
     <div style={{ padding: 20 }}>
       <h2>💰 Fatture da preparare</h2>
-      <p>{Object.keys(clientiMap).length} clienti · {Object.values(clientiMap).reduce((n,l)=>n+l.length,0)} interventi da fatturare</p>
+      <p>{gruppiDelMese.length} clienti · {gruppiDelMese.reduce((n,[,l])=>n+l.length,0)} interventi da fatturare {mese?"nel mese selezionato":""}</p>
       {avviso&&<p role="status" style={{padding:10,border:"1px solid #ccc",borderRadius:6}}>{avviso}</p>}
       {giaFatturati>0&&<p style={{fontSize:13}}>Esclusi {giaFatturati} interventi già collegati a fatture nello storico, anche se risultano ripristinati.</p>}
 
@@ -254,11 +264,20 @@ export default function FatturePage() {
         </button>
       </div>
 
-      <input placeholder="Cerca cliente..." value={ricerca} onChange={e=>setRicerca(e.target.value)} style={{padding:8,width:"min(100%,360px)",boxSizing:"border-box"}}/>
+      <div style={{display:"flex",gap:12,alignItems:"end",flexWrap:"wrap",padding:12,border:"1px solid #d5dbe2",borderRadius:8,background:"#fff"}}>
+        <label style={{display:"flex",flexDirection:"column",gap:5,fontWeight:600}}>Mese degli interventi
+          <input type="month" value={mese} onChange={e=>cambiaMese(e.target.value)} disabled={loading||creazione} style={{padding:8,fontSize:15}}/>
+        </label>
+        <button disabled={loading||creazione||!mese} onClick={()=>cambiaMese("")} style={smallButton}>Tutti i mesi</button>
+        <label style={{display:"flex",flexDirection:"column",gap:5,flex:"1 1 200px",fontWeight:600}}>Cliente
+          <input placeholder="Cerca cliente..." value={ricerca} onChange={e=>setRicerca(e.target.value)} style={{padding:8,width:"100%",boxSizing:"border-box"}}/>
+        </label>
+        <div style={{flexBasis:"100%",fontSize:12,color:"#555"}}>{mese?"Seleziona e fattura soltanto gli interventi del mese scelto. Cambiando mese la selezione si azzera.":"Tutti i periodi visibili. Scegli un mese per limitare la fatturazione."}</div>
+      </div>
       {loading && <p>Caricamento interventi...</p>}
 
-      {!loading && Object.keys(clientiMap).length === 0 && (
-        <p>Nessun intervento da fatturare</p>
+      {!loading && visibili.length === 0 && (
+        <p>Nessun intervento da fatturare con i filtri selezionati.</p>
       )}
 
       <div style={{position:"sticky",top:0,zIndex:5,display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",padding:"12px 0",background:"#f3f4f6"}}>

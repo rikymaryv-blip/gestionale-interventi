@@ -1,9 +1,34 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import dayjs from "dayjs"
 import { supabase } from "../supabaseClient"
 import { useNavigate } from "react-router-dom"
 import InterventiPage from "./InterventiPage"
+import { leggiCodaStampa, salvaCodaStampa } from "./FatturaDettaglioPage"
 
+const campiIntervento = `
+  id,data,descrizione,archiviato,clienti(nome),
+  ore_operatori(ore,operatore_id,operatori(nome)),
+  materiali_bollettino(codice,descrizione,quantita)
+`
+async function collegatiAFatture(ids) {
+  const collegati=new Set()
+  for(let start=0;start<ids.length;start+=100){
+    const gruppo=ids.slice(start,start+100)
+    for(let offset=0;;offset+=500){
+      const {data,error}=await supabase.from("fatture_righe").select("id,intervento_id").in("intervento_id",gruppo).order("id").range(offset,offset+499)
+      if(error)throw error
+      for(const r of data||[])collegati.add(String(r.intervento_id))
+      if(!data||data.length<500)break
+    }
+  }
+  return collegati
+}
+function righeDaIntervento(i,fatturaId){
+  const base={fattura_id:fatturaId,intervento_id:i.id,data:i.data,descrizione:i.descrizione}
+  const ore=(i.ore_operatori||[]).filter(o=>Number(o.ore)>0).map(o=>({...base,operatore:o.operatori?.nome||"Operatore",ore:Number(o.ore),codice:null,materiale:null,quantita:null}))
+  const materiali=(i.materiali_bollettino||[]).filter(m=>Number(m.quantita)>0).map(m=>({...base,operatore:null,ore:null,codice:m.codice||"",materiale:m.descrizione||"",quantita:Number(m.quantita)}))
+  return [...ore,...materiali]
+}
 export default function FatturePage() {
   const [clientiMap, setClientiMap] = useState({})
   const [selezionati, setSelezionati] = useState({})
@@ -12,6 +37,11 @@ export default function FatturePage() {
   const [interventoEdit, setInterventoEdit] = useState(null)
   const [erroreCaricamento, setErroreCaricamento] = useState(false)
   const [creazione, setCreazione] = useState(false)
+  const inSalvataggio=useRef(false)
+  const [coda,setCoda]=useState(leggiCodaStampa)
+  const [avviso,setAvviso]=useState("")
+  const [giaFatturati,setGiaFatturati]=useState(0)
+  const [ricerca,setRicerca]=useState("")
   const navigate = useNavigate()
 
   useEffect(() => {
@@ -21,61 +51,32 @@ export default function FatturePage() {
   async function load(mantieniSelezione = false) {
     setLoading(true)
     setErroreCaricamento(false)
-
-    const { data, error } = await supabase
-      .from("interventi")
-      .select(`
-        id,
-        data,
-        descrizione,
-        archiviato,
-        clienti(nome),
-        ore_operatori(
-          ore,
-          operatore_id,
-          operatori(nome)
-        ),
-        materiali_bollettino(
-          codice,
-          descrizione,
-          quantita
-        )
-      `)
-      .or("archiviato.is.null,archiviato.eq.false")
-      .order("data", { ascending: true })
-
-    setLoading(false)
-
-    if (error) {
-      console.error("ERRORE LOAD:", error)
+    try{
+      const data=[]
+      for(let offset=0;;offset+=200){
+        const {data:pagina,error}=await supabase.from("interventi").select(campiIntervento)
+          .or("archiviato.is.null,archiviato.eq.false").order("data",{ascending:true}).order("id").range(offset,offset+199)
+        if(error)throw error
+        data.push(...(pagina||[]))
+        if(!pagina||pagina.length<200)break
+      }
+      const collegati=await collegatiAFatture(data.map(i=>i.id))
+      setGiaFatturati(collegati.size)
+      const map=Object.create(null)
+      for(const i of data){
+        if(collegati.has(String(i.id)))continue
+        const nome=i.clienti?.nome||"Senza nome"
+        if(!map[nome])map[nome]=[]
+        map[nome].push(i)
+      }
+      setClientiMap(map)
+      setSelezionati(old=>mantieniSelezione===true?Object.fromEntries(Object.entries(map).map(([nome,lista])=>[nome,(old[nome]||[]).filter(id=>lista.some(i=>i.id===id))])):{})
+      setCoda(leggiCodaStampa())
+    }catch(error){
+      console.error("ERRORE LOAD:",error)
       setErroreCaricamento(true)
-      alert("Errore caricamento interventi")
-      return
-    }
-
-    const map = {}
-
-    data?.forEach((i) => {
-      const nome = i.clienti?.nome || "Senza nome"
-
-      if (!map[nome]) map[nome] = []
-      map[nome].push(i)
-    })
-
-    setClientiMap(map)
-    setSelezionati(old => mantieniSelezione === true ? Object.fromEntries(Object.entries(map).map(([nome, lista]) => [nome, (old[nome] || []).filter(id => lista.some(i => i.id === id))])) : {})
-  }
-
-  async function getNomeOperatore(id) {
-    if (!id) return "Operatore"
-
-    const { data } = await supabase
-      .from("operatori")
-      .select("nome")
-      .eq("id", id)
-      .single()
-
-    return data?.nome || "Operatore"
+      setAvviso("Impossibile verificare gli interventi già fatturati. Aggiorna prima di continuare.")
+    }finally{setLoading(false)}
   }
 
   function toggleIntervento(cliente, id) {
@@ -110,107 +111,58 @@ export default function FatturePage() {
     }))
   }
 
-  async function creaFattura(cliente) {
-    if (creazione || loading || erroreCaricamento || interventoEdit) return
-    const listaCompleta = clientiMap[cliente] || []
-    const idsSelezionati = selezionati[cliente] || []
-
-    const lista = listaCompleta.filter((i) => idsSelezionati.includes(i.id))
-
-    if (lista.length === 0) {
-      alert("Seleziona almeno un intervento da fatturare")
-      return
-    }
-
-    const conferma = window.confirm(
-      `Vuoi creare la fattura per ${lista.length} interventi di ${cliente}?`
-    )
-
-    if (!conferma) return
+  async function creaFattura(cliente,mettiInStampa=true) {
+    if(inSalvataggio.current||loading||erroreCaricamento||interventoEdit)return
+    const lista=(clientiMap[cliente]||[]).filter(i=>(selezionati[cliente]||[]).includes(i.id))
+    if(!lista.length)return
+    inSalvataggio.current=true
     setCreazione(true)
-    try {
-
-    const { data: fattura, error } = await supabase
-      .from("fatture")
-      .insert([
-        {
-          cliente_nome: cliente,
-          data: new Date().toISOString(),
-        },
-      ])
-      .select()
-      .single()
-
-    if (error || !fattura) {
-      console.error(error)
-      alert("Errore creazione fattura. Controlla che la tabella fatture esista.")
-      return
-    }
-
-    for (const i of lista) {
-      for (const o of i.ore_operatori || []) {
-        const nomeOperatore = await getNomeOperatore(o.operatore_id)
-
-        const { error: erroreRigaOre } = await supabase
-          .from("fatture_righe")
-          .insert({
-            fattura_id: fattura.id,
-            intervento_id: i.id,
-            data: i.data,
-            descrizione: i.descrizione,
-            operatore: nomeOperatore,
-            ore: o.ore,
-          })
-
-        if (erroreRigaOre) {
-          console.error(erroreRigaOre)
-          alert("Errore salvataggio righe ore: " + erroreRigaOre.message)
-          return
-        }
+    setAvviso("")
+    let fatturaId=null
+    try{
+      const ids=lista.map(i=>i.id)
+      // Nuovo controllo sul database prima di creare il documento.
+      const freschi=[]
+      for(let p=0;p<ids.length;p+=100){
+        const {data,error}=await supabase.from("interventi").select(campiIntervento).in("id",ids.slice(p,p+100))
+        if(error)throw error
+        freschi.push(...(data||[]))
       }
-
-      for (const m of i.materiali_bollettino || []) {
-        const { error: erroreRigaMateriale } = await supabase
-          .from("fatture_righe")
-          .insert({
-            fattura_id: fattura.id,
-            intervento_id: i.id,
-            data: i.data,
-            descrizione: i.descrizione,
-            codice: m.codice || "",
-            materiale: m.descrizione || "",
-            quantita: m.quantita || 0,
-          })
-
-        if (erroreRigaMateriale) {
-          console.error(erroreRigaMateriale)
-          alert("Errore salvataggio righe materiali: " + erroreRigaMateriale.message)
-          return
-        }
+      const collegati=await collegatiAFatture(ids)
+      if(freschi.length!==ids.length||collegati.size||freschi.some(i=>i.archiviato|| (i.clienti?.nome||"Senza nome")!==cliente)){
+        throw Error("Uno o più interventi non sono più disponibili o risultano già fatturati. Rivedi la selezione aggiornata.")
       }
-    }
-
-    const { error: erroreArchivio } = await supabase
-      .from("interventi")
-      .update({ archiviato: true })
-      .in(
-        "id",
-        lista.map((i) => i.id)
-      )
-
-    if (erroreArchivio) {
-      console.error(erroreArchivio)
-      alert("Fattura creata, ma errore archiviazione interventi: " + erroreArchivio.message)
-      return
-    }
-
-    alert("✅ Fattura salvata")
-
-    navigate(`/fattura/${fattura.id}`)
-    } catch (e) {
+      const firma=i=>JSON.stringify([i.data,i.descrizione,(i.ore_operatori||[]).map(o=>JSON.stringify([o.operatore_id,o.ore,o.operatori?.nome])).sort(),(i.materiali_bollettino||[]).map(m=>JSON.stringify([m.codice,m.descrizione,m.quantita])).sort()])
+      if(freschi.some(i=>firma(i)!==firma(lista.find(v=>v.id===i.id))))throw Error("Gli interventi sono cambiati dopo il controllo. Verifica nuovamente i dati aggiornati.")
+      if(freschi.some(i=>!righeDaIntervento(i,null).length))throw Error("Un intervento non contiene ore o materiali fatturabili. Correggilo o escludilo prima di confermare.")
+      const {data:fattura,error}=await supabase.from("fatture").insert({cliente_nome:cliente,data:new Date().toISOString()}).select().single()
+      if(error||!fattura)throw error||Error("Creazione fattura non confermata.")
+      fatturaId=fattura.id
+      const righe=freschi.flatMap(i=>righeDaIntervento(i,fatturaId))
+      const {data:scritte,error:er}=await supabase.from("fatture_righe").insert(righe).select("id")
+      if(er||scritte?.length!==righe.length)throw er||Error("Salvataggio righe non confermato.")
+      const {data:archiviati,error:ea}=await supabase.from("interventi").update({archiviato:true}).in("id",ids).select("id")
+      if(ea||archiviati?.length!==ids.length)throw ea||Error("Archiviazione non confermata per tutti gli interventi.")
+      // Rimuove immediatamente soltanto gli interventi confermati.
+      setClientiMap(old=>Object.fromEntries(Object.entries(old).map(([nome,items])=>[nome,items.filter(i=>!ids.includes(i.id))]).filter(([,items])=>items.length)))
+      setSelezionati(old=>({...old,[cliente]:[]}))
+      setReviewCliente(null)
+      if(mettiInStampa){
+        const next=[...new Set([...leggiCodaStampa(),String(fatturaId)])]
+        if(salvaCodaStampa(next)){
+          setCoda(next)
+          setAvviso("✓ "+cliente+": "+ids.length+" interventi archiviati. Fattura aggiunta alle pronte da stampare.")
+          await load(true)
+        }else{
+          alert("Fattura salvata e interventi archiviati, ma non è stato possibile aggiornare la lista di stampa in questo browser.")
+          navigate("/fattura/"+fatturaId)
+        }
+      }else navigate("/fattura/"+fatturaId)
+    }catch(e){
       console.error(e)
-      alert("Errore creazione fattura. Controlla lo storico prima di riprovare.")
-    } finally { setCreazione(false) }
+      setAvviso((fatturaId?"Attenzione: fattura #"+fatturaId+" creata, verifica lo storico prima di riprovare. ":"")+(e.message||"Errore durante il salvataggio."))
+      await load(true)
+    }finally{inSalvataggio.current=false;setCreazione(false)}
   }
 
   const review = (clientiMap[reviewCliente] || []).filter(i => (selezionati[reviewCliente] || []).includes(i.id))
@@ -234,6 +186,7 @@ export default function FatturePage() {
       <h2 style={{marginTop:0}}>{reviewCliente}</h2>
       <p>Anteprima non definitiva · {review.length} interventi · {review.reduce((sum,i)=>sum+(i.ore_operatori||[]).reduce((n,o)=>n+Number(o.ore||0),0),0)} ore</p>
       <p style={{color:"#555"}}>Controlla ogni intervento. Puoi correggere descrizione, data, operatori, ore e materiali prima di creare la fattura.</p>
+      {avviso&&<p role="status">{avviso}</p>}
       {loading&&<p role="status">Aggiornamento interventi…</p>}
       {erroreCaricamento&&<p role="alert">Dati non aggiornati: premi Aggiorna prima di confermare.</p>}
       {!review.length&&!loading&&<p>Nessun intervento selezionato. Torna alla selezione.</p>}
@@ -251,31 +204,37 @@ export default function FatturePage() {
     </div>
     <div style={{position:"sticky",bottom:0,background:"#f3f4f6",padding:"12px 0",display:"flex",gap:8,flexWrap:"wrap"}}>
       <button disabled={creazione} onClick={()=>setReviewCliente(null)}>← Torna alla selezione</button>
-      <button disabled={!review.length||loading||creazione||erroreCaricamento} onClick={()=>creaFattura(reviewCliente)} style={createButton}>{creazione?"Salvataggio…":"Conferma e apri anteprima di stampa"}</button>
+      <button disabled={!review.length||loading||creazione||erroreCaricamento} onClick={()=>creaFattura(reviewCliente,true)} style={createButton}>{creazione?"Salvataggio…":"✓ Conferma, archivia e metti in stampa"}</button>
+      <button disabled={!review.length||loading||creazione||erroreCaricamento} onClick={()=>creaFattura(reviewCliente,false)}>Conferma e apri anteprima PDF</button>
     </div>
   </div>
 
   return (
     <div style={{ padding: 20 }}>
-      <h2>💰 Fatture</h2>
+      <h2>💰 Fatture da preparare</h2>
+      <p>{Object.keys(clientiMap).length} clienti · {Object.values(clientiMap).reduce((n,l)=>n+l.length,0)} interventi da fatturare</p>
+      {avviso&&<p role="status" style={{padding:10,border:"1px solid #ccc",borderRadius:6}}>{avviso}</p>}
+      {giaFatturati>0&&<p style={{fontSize:13}}>Esclusi {giaFatturati} interventi già collegati a fatture nello storico, anche se risultano ripristinati.</p>}
 
       <div style={{ marginBottom: 15 }}>
         <button onClick={() => navigate("/storico-fatture")} style={topButton}>
           📜 Vai allo Storico
         </button>
 
-        <button onClick={()=>load(true)} style={topButton}>
+        <button onClick={()=>navigate("/fattura/stampa-multipla")} style={{...topButton,background:"#198754",color:"white",fontWeight:700}}>🖨 Pronte da stampare ({coda.length})</button>
+        <button disabled={loading||creazione} onClick={()=>load(true)} style={topButton}>
           🔄 Aggiorna interventi
         </button>
       </div>
 
+      <input placeholder="Cerca cliente..." value={ricerca} onChange={e=>setRicerca(e.target.value)} style={{padding:8,width:"min(100%,360px)",boxSizing:"border-box"}}/>
       {loading && <p>Caricamento interventi...</p>}
 
       {!loading && Object.keys(clientiMap).length === 0 && (
         <p>Nessun intervento da fatturare</p>
       )}
 
-      {Object.keys(clientiMap).map((cliente) => {
+      {!loading && Object.keys(clientiMap).filter(nome=>nome.toLowerCase().includes(ricerca.trim().toLowerCase())).map((cliente) => {
         const lista = clientiMap[cliente]
         const idsSelezionati = selezionati[cliente] || []
         const listaSelezionata = lista.filter((i) =>

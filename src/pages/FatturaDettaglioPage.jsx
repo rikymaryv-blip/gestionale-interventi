@@ -144,8 +144,11 @@ function InvoiceBody({fattura,righe,onModifica}) {
                   {g.nonCollegato&&<span>Riga storica senza collegamento</span>}
                 </div>
                 <div className="invoice-intervento-desc">{g.descrizione||"Intervento"}</div>
-                {ore.length>0&&<div className="invoice-intervento-ore">
-                  <b>Ore:</b> {ore.map(o=>o.nome+" "+o.ore+" h").join(" · ")} <strong>— Totale {totaleOre(g.righe)} h</strong>
+                {ore.length>0&&<div className="invoice-operatori" aria-label="Operatori e ore lavorate">
+                  {ore.map(o=><div key={o.nome} className="invoice-operatore-riga">
+                    <span className="invoice-operatore-nome">{o.nome}</span>
+                    <span className="invoice-operatore-ore">{o.ore} h</span>
+                  </div>)}
                 </div>}
                 {!ore.length&&<div className="invoice-intervento-ore">Nessuna ora registrata</div>}
                 </div>
@@ -194,6 +197,10 @@ function InvoiceStyles() {
           #pdf .invoice-cantiere { font-weight:600; }
           #pdf .invoice-intervento-desc { font-weight:600; font-size:13px; white-space:pre-wrap; overflow-wrap:anywhere; margin:4px 0; }
           #pdf .invoice-intervento-ore { font-size:12px; margin:3px 0; overflow-wrap:anywhere; }
+          #pdf .invoice-operatori { width:100%; max-width:290px; margin:5px 0 3px; }
+          #pdf .invoice-operatore-riga { display:flex; align-items:baseline; justify-content:space-between; gap:12px; padding:2px 0; font-size:14px; line-height:1.35; font-weight:700; color:#111; }
+          #pdf .invoice-operatore-nome { flex:1; min-width:0; overflow-wrap:anywhere; }
+          #pdf .invoice-operatore-ore { min-width:48px; text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
           #pdf .invoice-material-label { font-weight:600; font-size:11px; margin-top:5px; }
           #pdf .invoice-no-material { font-size:11px; color:#555; padding:2px 0; }
           @media print {
@@ -216,6 +223,9 @@ function InvoiceStyles() {
             #pdf .invoice-edit-button { display:none !important; }
             #pdf .invoice-intervento-head { display:block; }
             #pdf .invoice-intervento-meta, #pdf .invoice-intervento-ore { font-size:9pt; }
+            #pdf .invoice-operatori { max-width:77mm; margin:1.3mm 0 1mm; }
+            #pdf .invoice-operatore-riga { font-size:10.5pt; padding:.45mm 0; break-inside:avoid; }
+            #pdf .invoice-operatore-ore { min-width:13mm; }
             #pdf .invoice-intervento-desc { font-size:9.5pt; margin:1mm 0; }
             #pdf .invoice-material-label, #pdf .invoice-no-material { font-size:8.5pt; }
             #pdf .invoice-intervento .invoice-table { margin-top:1mm; }

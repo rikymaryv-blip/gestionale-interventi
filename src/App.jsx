@@ -23,6 +23,7 @@ import TestCantieri from "./TestCantieri"
 // NUOVI
 import StoricoInterventiPage from "./pages/StoricoInterventiPage"
 import CarrelliPage from "./pages/CarrelliPage"
+import CarrelliPersonalizzatiPage from "./pages/CarrelliPersonalizzatiPage"
 import PreferitiPage from "./pages/PreferitiPage"
 import OreOperatoriExcelPage from "./pages/OreOperatoriExcelPage"
 import PuntiLucePage from "./pages/PuntiLucePage"
@@ -142,6 +143,7 @@ function Menu() {
         <div style={subMenuBar}>
           {btn("/bolle", "Bolle", "📥")}
           {btn("/carrelli", "Carrelli", "🛒")}
+          {btn("/carrelli-personalizzati", "CARRELLI PERSONALIZZATI", "🗂️")}
           {btn("/archivio-materiali", "Archivio materiali", "🔎")}
           {btn("/preferiti", "Preferiti", "⭐")}
           {btn("/listino", "Listino", "📦")}
@@ -216,6 +218,7 @@ export default function App() {
           <Route path="/ore-mese" element={<OreMesePage />} />
           <Route path="/bolle" element={<BolleUploadPage />} />
           <Route path="/carrelli" element={<CarrelliPage />} />
+          <Route path="/carrelli-personalizzati" element={<CarrelliPersonalizzatiPage />} />
           <Route path="/preferiti" element={<PreferitiPage />} />
           <Route path="/ore-operatori-excel" element={<OreOperatoriExcelPage />} />
           <Route path="/test" element={<TestCantieri />} />

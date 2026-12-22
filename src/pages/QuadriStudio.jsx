@@ -146,7 +146,10 @@ function PrintLabel({text,max=18,width=44,height=31}){
  const ctx=document.createElement("canvas").getContext("2d")
  const padX=Math.min(5,w*.10),padY=Math.min(2.5,h*.08)
  const innerW=Math.max(.1,w-2*padX),innerH=Math.max(.1,h-2*padY)
- const lineHeight=1.16
+ const lineHeight=1.08
+ // La misura standard è comune a tutte le caselle della stessa altezza,
+ // ed è dimensionata per ospitare due righe senza dover ridurre il testo.
+ const standard=Math.min(max,innerH/(2*lineHeight))
  const widths=new Map()
  if(ctx)ctx.font=weight+" 100px "+font
  const measure=line=>{
@@ -156,15 +159,20 @@ function PrintLabel({text,max=18,width=44,height=31}){
  let best=null
  function assess(lines){
    const lengths=lines.map(measure),longest=Math.max(...lengths),shortest=Math.min(...lengths)
-   const size=Math.min(max,innerW/longest,innerH/(lines.length*lineHeight))
-   // A dimensioni simili preferisce meno righe e, a parità, una composizione equilibrata.
-   const score=size-(lines.length-1)*.48-(1-shortest/longest)*.30
-   if(!best||score>best.score)best={lines,size,score}
+   const size=Math.min(standard,innerW/longest,innerH/(lines.length*lineHeight))
+   // Prima conserva la misura standard, poi sceglie la disposizione più semplice.
+   const score=(lines.length-1)+(1-shortest/longest)*.30
+   if(!best||size>best.size+1e-6||(Math.abs(size-best.size)<=1e-6&&score<best.score))best={lines,size,score}
  }
- assess([words.join(" ")])
- for(let i=1;i<words.length;i++){
-   assess([words.slice(0,i).join(" "),words.slice(i).join(" ")])
-   for(let j=i+1;j<words.length;j++)assess([words.slice(0,i).join(" "),words.slice(i,j).join(" "),words.slice(j).join(" ")])
+ if(words.length<=2){
+   // Esattamente due parole: una parola per riga, anche se starebbero insieme.
+   assess(words)
+ }else{
+   assess([words.join(" ")])
+   for(let i=1;i<words.length;i++){
+     assess([words.slice(0,i).join(" "),words.slice(i).join(" ")])
+     for(let j=i+1;j<words.length;j++)assess([words.slice(0,i).join(" "),words.slice(i,j).join(" "),words.slice(j).join(" ")])
+   }
  }
  const size=Math.max(.01,Math.floor(best.size*100)/100)
  return <svg className="qfit-svg" viewBox={`0 0 ${w} ${h}`} width="100%" height="100%" preserveAspectRatio="xMidYMid meet" role="img" aria-label={words.join(" ")} style={{display:"block",width:"100%",height:"100%",minWidth:0,minHeight:0,overflow:"hidden"}}>

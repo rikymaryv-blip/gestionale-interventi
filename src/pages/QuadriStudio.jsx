@@ -14,7 +14,59 @@ const poleLabel=p=>(p==="1P+N"||p==="3P+N")?p:p?p+"P":""
 const ordered=ds=>[...ds].sort((a,b)=>a.r-b.r||a.c-b.c)
 const MAIN_TYPES=["Sezionatore","Magnetotermico","Magnetotermico differenziale","Differenziale",COMPOSITE]
 const BRANDS=["SCHNEIDER ELECTRIC","EATON","BTICINO","ABB","HAGER","GEWISS","SIEMENS","LEGRAND","THEBEN","MISTO"]
-function normalizeBrand(v,c=""){const p=upper(v).trim(),prefix=upper(c).slice(0,3);if(/SCHNEIDER|MERLIN GERIN/.test(p)||prefix==="SNR")return "SCHNEIDER ELECTRIC";if(/EATON|MOELLER/.test(p)||prefix==="EAO")return "EATON";return BRANDS.find(b=>b!=="MISTO"&&p.includes(b))||({BTI:"BTICINO",ABB:"ABB",GEW:"GEWISS",FIN:"FINDER",VIW:"VIMAR",SIE:"SIEMENS",HAG:"HAGER"})[prefix]||p}
+
+// Articoli riscontrati nel catalogo Sonepar Italia; moduli e tipologia da schede Theben.
+const THEBEN_CLOCKS=[
+ [
+  "THE6080101",
+  "TR 608 TOP2 S",
+  "Orologio digitale",
+  1,
+  "SETTIMANALE · 1 CANALE · 230–240 V AC",
+  "https://www.theben.it/it/tr-608-top2-s-6080101"
+ ],
+ [
+  "THE6100130",
+  "TR 610 TOP3",
+  "Orologio digitale",
+  2,
+  "SETTIMANALE · 1 CANALE · 230 V AC",
+  "https://www.theben.it/it/tr-610-top3-6100130"
+ ],
+ [
+  "THE6120130",
+  "TR 612 TOP3",
+  "Orologio digitale",
+  2,
+  "SETTIMANALE · 2 CANALI · 230 V AC",
+  "https://www.theben.it/it/tr-612-top3-6120130"
+ ],
+ [
+  "THE1700130",
+  "SELEKTA 170 TOP3",
+  "Orologio digitale",
+  2,
+  "ASTRONOMICO · 1 CANALE · 230 V AC",
+  "https://www.theben.it/it/selekta-170-top3-1700130"
+ ],
+ [
+  "THE1800001",
+  "SUL 180 A",
+  "Orologio analogico",
+  1,
+  "GIORNALIERO · 1 CANALE · 230–240 V AC · CON RISERVA",
+  "https://www.theben.it/it/sul-180-a-1800001"
+ ],
+ [
+  "THE1810011",
+  "SUL 181 D",
+  "Orologio analogico",
+  3,
+  "GIORNALIERO · 1 CANALE · 110–230 V AC · CON RISERVA",
+  "https://www.theben.it/it/sul-181-d-1810011"
+ ]
+].map(([codice,series,type,modules,details,url])=>({codice,descrizione:series+" · "+upper(type)+" "+details+" · "+modules+" M",produttore:"THEBEN",brand:"THEBEN",type,series,modules:String(modules),url,ref:codice.slice(3),verifiedClock:true}))
+function normalizeBrand(v,c=""){const p=upper(v).trim(),prefix=upper(c).slice(0,3);if(/SCHNEIDER|MERLIN GERIN/.test(p)||prefix==="SNR")return "SCHNEIDER ELECTRIC";if(/EATON|MOELLER/.test(p)||prefix==="EAO")return "EATON";return BRANDS.find(b=>b!=="MISTO"&&p.includes(b))||({BTI:"BTICINO",ABB:"ABB",GEW:"GEWISS",FIN:"FINDER",VIW:"VIMAR",SIE:"SIEMENS",HAG:"HAGER",THE:"THEBEN"})[prefix]||p}
 const codeKey=v=>upper(v).replace(/[\s.-]/g,"")
 const wordsMatch=(a,v)=>upper(v).trim().split(/\s+/).every(w=>upper([a.codice,a.descrizione,a.brand,a.series].join(" ")).includes(w)||codeKey(a.codice).includes(codeKey(w)))
 function enclosureFrom(a){
@@ -31,7 +83,7 @@ function ProductPhoto({item,onPhoto}){
  const [failed,Fail]=useState(false)
  const url=item?.photo||item?.foto||""
  const valid=/^https:\/\/ita-sonita\.mo\.cloudinary\.net\//.test(url)||/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(url)
- return <div style={{fontSize:12,margin:"4px 0"}}>{valid&&!failed?<img src={url} alt={"Foto "+(item.codice||item.code||"")} onError={()=>Fail(true)} style={{width:75,height:80,objectFit:"contain",background:"white"}}/>:<small>Foto {valid?"non caricata":"non disponibile"}</small>}{(/^https:\/\/www\.sonepar\.it\//.test(item?.url||"")||/^SNR[A-Z0-9]+$/i.test(item?.codice||item?.code||""))&&<div><a href={/^https:\/\/www\.sonepar\.it\//.test(item?.url||"")?item.url:"https://www.se.com/it/it/product/"+encodeURIComponent((item.codice||item.code).slice(3))+"/"} target="_blank" rel="noopener noreferrer">Scheda prodotto ↗</a></div>}{onPhoto&&<label style={{display:"block",marginTop:4}}>AGGIUNGI FOTO<input type="file" accept="image/*" onChange={async e=>{const f=e.target.files?.[0];if(!f)return;try{const bitmap=await createImageBitmap(f);const canvas=document.createElement("canvas"),ratio=Math.min(1,360/Math.max(bitmap.width,bitmap.height));canvas.width=Math.max(1,Math.round(bitmap.width*ratio));canvas.height=Math.max(1,Math.round(bitmap.height*ratio));const ctx=canvas.getContext("2d");ctx.fillStyle="white";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();const photo=canvas.toDataURL("image/jpeg",.7);onPhoto(photo);Fail(false)}catch{alert("Impossibile leggere la foto. Prova con un JPG.")}}}/></label>}</div>
+ return <div style={{fontSize:12,margin:"4px 0"}}>{valid&&!failed?<img src={url} alt={"Foto "+(item.codice||item.code||"")} onError={()=>Fail(true)} style={{width:75,height:80,objectFit:"contain",background:"white"}}/>:<small>Foto {valid?"non caricata":"non disponibile"}</small>}{(/^https:\/\/www\.sonepar\.it\//.test(item?.url||"")||/^https:\/\/www\.theben\.it\/it\/[a-z0-9-]+$/.test(item?.url||"")||/^SNR[A-Z0-9]+$/i.test(item?.codice||item?.code||""))&&<div><a href={(/^https:\/\/www\.sonepar\.it\//.test(item?.url||"")||/^https:\/\/www\.theben\.it\/it\/[a-z0-9-]+$/.test(item?.url||""))?item.url:"https://www.se.com/it/it/product/"+encodeURIComponent((item.codice||item.code).slice(3))+"/"} target="_blank" rel="noopener noreferrer">Scheda prodotto ↗</a></div>}{onPhoto&&<label style={{display:"block",marginTop:4}}>AGGIUNGI FOTO<input type="file" accept="image/*" onChange={async e=>{const f=e.target.files?.[0];if(!f)return;try{const bitmap=await createImageBitmap(f);const canvas=document.createElement("canvas"),ratio=Math.min(1,360/Math.max(bitmap.width,bitmap.height));canvas.width=Math.max(1,Math.round(bitmap.width*ratio));canvas.height=Math.max(1,Math.round(bitmap.height*ratio));const ctx=canvas.getContext("2d");ctx.fillStyle="white";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();const photo=canvas.toDataURL("image/jpeg",.7);onPhoto(photo);Fail(false)}catch{alert("Impossibile leggere la foto. Prova con un JPG.")}}}/></label>}</div>
 }
 function BoardDetails({board,imported,commit,memory={},onRemember,initialOpen=false}){
  const [open,Open]=useState(initialOpen),[query,Query]=useState(""),[draft,Draft]=useState(board.enclosure||{}),[message,Message]=useState(""),[make,Make]=useState(""),[ip,IP]=useState("")
@@ -339,15 +391,15 @@ function GuidedDevice({initial,board,boards,catalog,imported,memory,onSave,onCan
  const [d,D]=useState(()=>({...initial})),[term,Term]=useState(""),[vt,VT]=useState(""),[error,ErrorMsg]=useState(""),[verified,Verified]=useState(!!initial.vigiVerified)
  const composite=d.type===COMPOSITE,mtType=["Magnetotermico","Magnetotermico differenziale",COMPOSITE].includes(d.type),diffType=["Differenziale","Magnetotermico differenziale",COMPOSITE].includes(d.type),electrical=MAIN_TYPES.includes(d.type)
  const set=(k,v)=>{if(["model","vigiModel","vigiAmp","ma","rcd"].includes(k))Verified(false);D(old=>({...old,[k]:v}))}
- const resetField=(k,v)=>{Verified(false);D(old=>({...old,[k]:v,model:"",photo:"",articleDescription:"",w:"",mt:"",vigiModel:"",vigiPhoto:"",vigi:"",vigiDescription:"",vigiAmp:""}))}
+ const resetField=(k,v)=>{Verified(false);D(old=>({...old,...(k==="producer"&&["Orologio digitale","Orologio analogico"].includes(old.type)?{series:"",poles:"",amp:"",curve:"",breaking:"",ma:"",rcd:""}:{}),[k]:v,model:"",photo:"",articleDescription:"",w:"",mt:"",vigiModel:"",vigiPhoto:"",vigi:"",vigiDescription:"",vigiAmp:""}))}
  const types=TYPES.filter(t=>t!=="Blocco Vigi"),base=catalog.filter(a=>a.type===(composite?"Magnetotermico":d.type))
  const filters=[["brand","producer"],["poles","poles"],["amp","amp"],["curve","curve"],["ka","breaking"],["series","series"],...(!composite?[["ma","ma"],["diff","rcd"]]:[])]
  const match=(a,skip)=>filters.every(([k,f])=>k===skip||!d[f]||d[f]==="MISTO"||String(a[k]||"")===String(d[f]))
  const options=k=>[...new Set(base.filter(a=>match(a,k)).map(a=>a[k]).filter(Boolean))].sort((a,b)=>String(a).localeCompare(String(b),undefined,{numeric:true}))
  const found=base.filter(a=>match(a)&&wordsMatch(a,term)),raw=term.trim()?catalog.filter(a=>wordsMatch(a,term)&&!found.includes(a)).slice(0,12):[]
- const product=code=>imported.find(a=>codeKey(a.codice)===codeKey(code))
+ const product=code=>{const key=codeKey(code),a=imported.find(x=>codeKey(x.codice)===key),b=catalog.find(x=>codeKey(x.codice)===key);return a||b?{...b,...a,url:a?.url||b?.url}:undefined}
  const saved=code=>memory[codeKey(code)]||{}
- const moduleValue=a=>saved(a.codice).modules||a.modules||product(a.codice)?.moduli||({"SNRA9P54610":1,"SNRA9P54616":1}[upper(a.codice)])||""
+ const moduleValue=a=>(a.verifiedClock?a.modules:"")||saved(a.codice).modules||a.modules||product(a.codice)?.moduli||({"SNRA9P54610":1,"SNRA9P54616":1}[upper(a.codice)])||""
  const showPhoto=(code,custom)=>({...product(code),code,photo:custom||saved(code).photo||product(code)?.foto||""})
  function choose(a){Verified(false);const m=saved(a.codice),w=moduleValue(a);D(old=>({...old,model:a.codice,photo:m.photo||"",articleDescription:a.descrizione,producer:a.brand||old.producer,poles:m.poles||a.poles||old.poles,amp:m.amp||a.amp||old.amp,curve:m.curve||a.curve||old.curve,breaking:m.breaking||a.ka||old.breaking,series:m.series||a.series||old.series,cable:old.cable||m.cable||"",...(composite?{mt:w,vigiModel:"",vigi:"",vigiAmp:"",vigiDescription:""}:{w,ma:m.ma||a.ma||old.ma,rcd:m.rcd||a.diff||old.rcd})}));Term("")}
  const family=v=>upper(v).match(/IC40|IC60|C120|RESI9/)?.[0]||""
@@ -611,7 +663,7 @@ function QuadriWorkspace({session}){
  useEffect(()=>{if(page!=="board")return;let live=true;async function readAll(table,fields,order){const out=[];for(let i=0;i<200;i++){const {data,error}=await supabase.from(table).select(fields).order(order).range(i*500,i*500+499);if(error)throw Error(table+": "+error.message);out.push(...(data||[]));if(!live||!data||data.length<500)return out}return out}async function read(){CatalogState("CARICAMENTO ARCHIVIO MATERIALI…");const sources=[["articoli_prezzi","codice,descrizione,produttore","codice"],["articoli_preferiti","id,codice,descrizione","id"],["bolle_righe","id,codice,descrizione","id"],["materiali_bollettino","id,codice,descrizione","id"]];const res=await Promise.allSettled(sources.map(([t,f,o])=>readAll(t,f,o)));if(!live)return;const map=new Map();for(const result of res.slice().reverse())if(result.status==="fulfilled")for(const a of result.value)if(a.codice&&a.descrizione){const key=codeKey(a.codice),old=map.get(key);if(!old||String(a.descrizione).length>=String(old.descrizione).length||a.produttore)map.set(key,{...old,...a,produttore:a.produttore||old?.produttore||""})}Catalog([...map.values()].map(technical));const errors=res.filter(x=>x.status==="rejected").length;CatalogState(map.size?map.size+" ARTICOLI DAL DATABASE"+(errors?" · "+errors+" FONTI NON DISPONIBILI":""):errors?"ARCHIVIO DATABASE VUOTO O NON DISPONIBILE":"NESSUN ARTICOLO NEL DATABASE");}read().catch(()=>{if(live)CatalogState("ARCHIVIO NON DISPONIBILE")});return()=>{live=false}},[page,tab,catalogRetry])
  const imported=useCatalog()
  const parsedImported=React.useMemo(()=>imported.map(a=>({...technical({...a,tipologia:a.tipo}),modules:a.moduli?String(a.moduli):technical(a).modules})),[imported])
- const mergedCatalog=React.useMemo(()=>{const map=new Map();for(const a of [...catalog,...localCatalog,...parsedImported]){const k=codeKey(a.codice),old=map.get(k)||{};map.set(k,{...old,...Object.fromEntries(Object.entries(a).filter(([k,v])=>v!==undefined&&v!==null&&v!==""))})}for(const [k,m] of Object.entries(store.articleMemory||{})){const old=map.get(k)||{codice:k,descrizione:m.description||"Articolo inserito manualmente",type:m.type,brand:m.producer};map.set(k,{...old,...Object.fromEntries(Object.entries({type:m.type,brand:m.producer,poles:m.poles,amp:m.amp,curve:m.curve,ka:m.breaking,series:m.series,ma:m.ma,diff:m.rcd,modules:m.modules}).filter(([k,v])=>v!==undefined&&v!==null&&v!==""))})}return [...map.values()]},[catalog,localCatalog,parsedImported,store.articleMemory])
+ const mergedCatalog=React.useMemo(()=>{const map=new Map();for(const a of [...THEBEN_CLOCKS,...catalog,...localCatalog,...parsedImported]){const k=codeKey(a.codice),old=map.get(k)||{};map.set(k,{...old,...Object.fromEntries(Object.entries(a).filter(([k,v])=>v!==undefined&&v!==null&&v!==""))})}for(const [k,m] of Object.entries(store.articleMemory||{})){const old=map.get(k)||{codice:k,descrizione:m.description||"Articolo inserito manualmente",type:m.type,brand:m.producer};map.set(k,{...old,...Object.fromEntries(Object.entries({type:m.type,brand:m.producer,poles:m.poles,amp:m.amp,curve:m.curve,ka:m.breaking,series:m.series,ma:m.ma,diff:m.rcd,modules:m.modules}).filter(([k,v])=>v!==undefined&&v!==null&&v!==""))})}for(const a of THEBEN_CLOCKS){const k=codeKey(a.codice),old=map.get(k)||{};map.set(k,{...old,...a})}return [...map.values()]},[catalog,localCatalog,parsedImported,store.articleMemory])
  useEffect(()=>{AE("");Articles([]);const term=articleSearch.trim();if(tab!=="data"||term.length<1)return;const matching=mergedCatalog.filter(a=>wordsMatch(a,term)).sort((a,b)=>Number(codeKey(b.codice)===codeKey(term))-Number(codeKey(a.codice)===codeKey(term))||Number(codeKey(b.codice).startsWith(codeKey(term)))-Number(codeKey(a.codice).startsWith(codeKey(term))));Articles(matching.slice(0,40));if(matching.length||term.length<2)return;let live=true;const timer=setTimeout(async()=>{try{const query=term.replace(/[%_,()]/g," ");const res=await Promise.allSettled([["articoli_prezzi","codice,descrizione,produttore"],["articoli_preferiti","codice,descrizione"],["bolle_righe","codice,descrizione"],["materiali_bollettino","codice,descrizione"]].flatMap(([table,fields])=>["codice","descrizione"].map(k=>supabase.from(table).select(fields).ilike(k,"%"+query+"%").limit(15))));if(!live)return;const rows=res.flatMap(x=>x.status==="fulfilled"?x.value.data||[]:[]);Articles([...new Map(rows.filter(a=>a.codice&&a.descrizione).map(a=>[codeKey(a.codice),technical(a)])).values()].slice(0,40));if(!rows.length)AE("NESSUN CODICE TROVATO NELLE FONTI DISPONIBILI")}catch(e){if(live)AE("RICERCA NON DISPONIBILE")}},250);return()=>{live=false;clearTimeout(timer)}},[articleSearch,tab,catalog,localCatalog])
  const archive=combinedArchive(store),by=id=>ds.find(d=>d.id===id),occ=(r,c,skip=[])=>ds.find(d=>!skip.includes(d.id)&&d.r===r&&c>=d.c&&c<d.c+d.w)
  const fits=(r,c,w,skip=[])=>!!q&&Number.isInteger(w)&&w>0&&r>=0&&r<q.rows&&c>=0&&c+w<=q.cols&&!Array.from({length:w},(_,i)=>occ(r,c+i,skip)).some(Boolean)

@@ -387,11 +387,223 @@ function GuidedDevice({initial,board,boards,catalog,imported,memory,onSave,onCan
  return renderSheet({draft:d,cells,save,error})
 }
 
+
+// Archivio privato dei quadri. La cache locale originale non viene cancellata.
+const CLOUD_TABLE="quadri_cloud"
+const cloudKey=id=>NEWKEY+".cloud."+id
+const blankQuadri=()=>({boards:[],id:null,archive:[],articleMemory:{},reset20261213:true,reset20261213v18:true})
+const validBoard=b=>!!b&&typeof b.id==="string"&&Array.isArray(b.devices)&&Number.isInteger(b.rows)&&Number.isInteger(b.cols)
+function canonicalBoard(value){return JSON.stringify(value,(k,v)=>v&&typeof v==="object"&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(key=>[key,v[key]])):v)}
+function boardHash(b){
+ if(!b)return null
+ const s=canonicalBoard(b);let a=2166136261,c=5381
+ for(let i=0;i<s.length;i++){a=Math.imul(a^s.charCodeAt(i),16777619);c=Math.imul(c,33)^s.charCodeAt(i)}
+ return s.length+":"+ (a>>>0)+":"+(c>>>0)
+}
+const rowMeta=r=>({revision:r.revision,deleted:!!r.is_deleted,hash:r.is_deleted?null:boardHash(r.payload)})
+function copyCloudBoard(b,reason="COPIA CONFLITTO"){return {...b,id:uid(),name:(b.name||"QUADRO DA COMPILARE")+" · "+reason}}
+function readQuadriCache(userId){
+ if(!userId)return {store:load(),base:{},imported:{}}
+ try{
+   const x=JSON.parse(localStorage.getItem(cloudKey(userId)))
+   if(x&&Array.isArray(x.store?.boards)&&x.store.boards.every(validBoard))return {store:{...blankQuadri(),...x.store},base:x.base||{},imported:x.imported||{}}
+ }catch{}
+ return {store:blankQuadri(),base:{},imported:{}}
+}
+// Pianifica le modifiche con confronto fra ultima revisione nota, cache e cloud.
+// Un conflitto mantiene entrambi i quadri; una cancellazione remota non risuscita un vecchio dispositivo.
+function reconcileQuadri(local,base,remote,activeId){
+ const boards=new Map(local.boards.map(b=>[b.id,b])),nextBase={...base},jobs=[],notices=[]
+ let deferred=false
+ let active=local.id
+ const server=new Map(remote.map(r=>[r.board_id,r]))
+ const ids=new Set([...boards.keys(),...Object.keys(base),...server.keys()])
+ function applyRemote(id,row){
+   if(row.is_deleted){boards.delete(id);if(active===id)active=null}
+   else boards.set(id,row.payload)
+   nextBase[id]=rowMeta(row)
+ }
+ function keepCopy(b){const copy=copyCloudBoard(b);boards.set(copy.id,copy);if(active===b.id)active=copy.id;return copy}
+ for(const id of ids){
+   const b=boards.get(id),known=base[id],row=server.get(id),hash=boardHash(b)
+   if(!row){
+     if(b)jobs.push({id,payload:b,hash})
+     else delete nextBase[id]
+     continue
+   }
+   const remoteMeta=rowMeta(row)
+   const remoteHash=remoteMeta.hash
+   if(hash===remoteHash){nextBase[id]=remoteMeta;continue}
+   if(!known){
+     if(b){keepCopy(b);notices.push("Conflitto: conservata una copia locale.")}
+     applyRemote(id,row)
+     continue
+   }
+   const changed=hash!==known.hash
+   const remoteChanged=row.revision!==known.revision||remoteHash!==known.hash
+   if(!changed){
+     // Non sostituisce un quadro aperto mentre l'utente sta compilando una colonna.
+     if(id===activeId){deferred=true;continue}
+     applyRemote(id,row)
+   }else if(!remoteChanged&&!row.is_deleted){
+     jobs.push({id,payload:b||null,hash,revision:row.revision})
+   }else{
+     if(b){keepCopy(b);notices.push("Conflitto: conservata una copia locale.")}
+     else notices.push("Quadro modificato altrove: eliminazione non applicata.")
+     applyRemote(id,row)
+   }
+ }
+ // Anche le copie di conflitto devono essere inserite nel cloud.
+ for(const b of boards.values())if(!server.has(b.id)&&!jobs.some(j=>j.id===b.id))jobs.push({id:b.id,payload:b,hash:boardHash(b)})
+ const nextBoards=[...boards.values()]
+ const changed=active!==local.id||nextBoards.length!==local.boards.length||nextBoards.some((b,i)=>boardHash(b)!==boardHash(local.boards[i]))
+ return {store:changed?{...local,boards:nextBoards,id:active}:local,base:nextBase,jobs,notices,deferred}
+}
+async function cloudRead(userId){
+ const all=[]
+ for(let offset=0;;offset+=100){
+   const {data,error}=await supabase.from(CLOUD_TABLE).select("board_id,payload,revision,is_deleted").eq("owner_id",userId).order("board_id").range(offset,offset+99)
+   if(error)throw error
+   if((data||[]).some(r=>!r.is_deleted&&(!validBoard(r.payload)||r.payload.id!==r.board_id)))throw Error("Quadro cloud non valido: nessun dato è stato sovrascritto.")
+   all.push(...(data||[]))
+   if(!data||data.length<100)return all
+ }
+}
+async function cloudWrite(userId,job){
+ const row={payload:job.payload,is_deleted:job.payload===null,updated_at:new Date().toISOString()}
+ const selection="board_id,payload,revision,is_deleted"
+ if(job.revision===undefined){
+   const {data,error}=await supabase.from(CLOUD_TABLE).insert({...row,owner_id:userId,board_id:job.id,revision:1}).select(selection).maybeSingle()
+   if(error?.code==="23505")return null
+   if(error)throw error
+   return data
+ }
+ const {data,error}=await supabase.from(CLOUD_TABLE).update({...row,revision:job.revision+1}).eq("owner_id",userId).eq("board_id",job.id).eq("revision",job.revision).select(selection).maybeSingle()
+ if(error)throw error
+ return data
+}
+function useQuadriStore(userId,page){
+ const boot=useRef(null)
+ if(!boot.current)boot.current=readQuadriCache(userId)
+ const [store,setReactStore]=useState(boot.current.store)
+ const live=useRef(store),base=useRef(boot.current.base),imported=useRef(boot.current.imported)
+ const [status,Status]=useState(userId?"Connessione al cloud…":"Solo su questo dispositivo")
+ const [storageError,StorageError]=useState("")
+ const [busy,Busy]=useState(false),[notice,Notice]=useState("")
+ const [importable,Importable]=useState(()=>userId?load().boards.filter(b=>validBoard(b)&&imported.current[b.id]!==boardHash(b)).length:0)
+ const busyRef=useRef(false),mounted=useRef(false),pageRef=useRef(page)
+ pageRef.current=page
+ const persist=React.useCallback(()=>{
+   try{
+     if(userId)localStorage.setItem(cloudKey(userId),JSON.stringify({store:live.current,base:base.current,imported:imported.current}))
+     else localStorage.setItem(NEWKEY,JSON.stringify(live.current))
+     StorageError("")
+   }catch{StorageError("Memoria locale piena o non disponibile. Non chiudere la pagina prima della sincronizzazione.")}
+ },[userId])
+ const setStore=React.useCallback(next=>{
+   const value=typeof next==="function"?next(live.current):next
+   if(value===live.current)return
+   live.current=value;setReactStore(value);persist()
+ },[persist])
+ const sync=React.useCallback(async()=>{
+   if(!userId||busyRef.current||!mounted.current)return
+   busyRef.current=true;Busy(true);Status("Sincronizzazione…")
+   try{
+     const remote=await cloudRead(userId)
+     if(!mounted.current)return
+     const before=live.current
+     const plan=reconcileQuadri(before,base.current,remote,pageRef.current==="board"?before.id:null)
+     base.current=plan.base
+     if(plan.store!==before)setStore(plan.store);else persist()
+     if(plan.notices.length)Notice([...new Set(plan.notices)].join(" "))
+     let pending=false
+     for(const job of plan.jobs){
+       if(!mounted.current)return
+       const current=live.current.boards.find(b=>b.id===job.id)
+       if(boardHash(current)!==job.hash){pending=true;continue}
+       const saved=await cloudWrite(userId,job)
+       if(!mounted.current)return
+       if(saved){base.current={...base.current,[job.id]:rowMeta(saved)};persist()}
+       else pending=true
+     }
+     if(plan.jobs.length&&live.current.boards.some(b=>base.current[b.id]?.hash!==boardHash(b)))pending=true
+     const pendingDeletion=Object.keys(base.current).some(id=>!base.current[id].deleted&&!live.current.boards.some(b=>b.id===id))
+     Status(pending||pendingDeletion?"Sincronizzazione in attesa · nuovo tentativo automatico":plan.deferred?"Modifica disponibile nel cloud · torna all’elenco per aggiornarla":"Cloud aggiornato · "+live.current.boards.length+" quadri")
+   }catch(e){if(mounted.current)Status("Cloud non disponibile · modifiche conservate sul dispositivo ("+(e?.message||"riprova")+")")}
+   finally{busyRef.current=false;if(mounted.current)Busy(false)}
+ },[userId,setStore,persist])
+ useEffect(()=>{
+   mounted.current=true
+   if(!userId){persist();return()=>{mounted.current=false}}
+   sync()
+   const timer=setInterval(sync,20000)
+   window.addEventListener("focus",sync);window.addEventListener("online",sync)
+   return()=>{mounted.current=false;clearInterval(timer);window.removeEventListener("focus",sync);window.removeEventListener("online",sync)}
+ },[userId,sync,persist])
+ useEffect(()=>{
+   if(!userId)return
+   const timer=setTimeout(sync,650)
+   return()=>clearTimeout(timer)
+ },[userId,store.boards,page,sync])
+ function importLocal(){
+   const source=load().boards.filter(b=>validBoard(b)&&imported.current[b.id]!==boardHash(b))
+   if(!source.length){Importable(0);return}
+   if(!window.confirm("Importare "+source.length+" quadri di questo dispositivo nel tuo archivio cloud? Gli originali rimangono salvati."))return
+   let added=0
+   const boards=[...live.current.boards]
+   for(const b of source){
+     const hash=boardHash(b),existing=boards.find(x=>x.id===b.id)
+     if(!existing){boards.push(b);added++}
+     else if(boardHash(existing)!==hash){boards.push(copyCloudBoard(b,"COPIA IMPORTATA"));added++}
+     imported.current[b.id]=hash
+   }
+   setStore(s=>({...s,boards}));persist();Importable(0)
+   Notice(added+" quadri importati · gli originali sono rimasti intatti.")
+   sync()
+ }
+ return {store,setStore,status,storageError,busy,notice,importable,importLocal,sync}
+}
+function QuadriAccess({session,cloud,page}){
+ const [open,Open]=useState(false),[email,Email]=useState(""),[password,Password]=useState(""),[message,Message]=useState(""),[working,Working]=useState(false)
+ async function enter(mode){
+   if(!email.trim()){Message("Inserisci la tua email.");return}
+   if(mode==="password"&&!password){Message("Inserisci la password del tuo account.");return}
+   Working(true);Message("")
+   try{
+     const result=mode==="password"?await supabase.auth.signInWithPassword({email:email.trim(),password}):await supabase.auth.signInWithOtp({email:email.trim(),options:{shouldCreateUser:false,emailRedirectTo:window.location.origin+"/quadri"}})
+     if(result.error)throw result.error
+     Password("");if(mode==="link")Message("Controlla la tua email e apri il collegamento sullo stesso dispositivo.")
+   }catch(e){Message("Accesso non riuscito: "+(e?.message||"riprova"))}
+   finally{Working(false)}
+ }
+ async function exit(){
+   if(cloud.busy){Message("Attendi il completamento della sincronizzazione.");return}
+   if(!window.confirm("Disconnettere solo questo dispositivo? Gli altri dispositivi resteranno collegati."))return
+   Working(true);try{const {error}=await supabase.auth.signOut({scope:"local"});if(error)throw error}catch(e){Message(e?.message||"Disconnessione non riuscita")}finally{Working(false)}
+ }
+ return <section style={{border:"1px solid #b5c5d3",background:"white",borderRadius:8,padding:10,margin:"8px 0"}}>
+   {session?<><div className="qbar" style={{margin:0}}><b style={{flex:1}}>☁ {cloud.status}</b><button type="button" disabled={cloud.busy} onClick={cloud.sync}>Aggiorna</button>{page!=="board"&&<button type="button" disabled={working||cloud.busy} onClick={exit}>Disconnetti</button>}</div>{page!=="board"&&<small>Account: {session.user.email||"collegato"}</small>}{cloud.importable>0&&page!=="board"&&<div className="qbar"><button className="qprimary" type="button" disabled={cloud.busy} onClick={cloud.importLocal}>IMPORTA {cloud.importable} QUADRI DA QUESTO DISPOSITIVO</button></div>}</>:<><div className="qbar" style={{margin:0}}><b style={{flex:1}}>Quadri locali · non sincronizzati</b>{page!=="board"&&<button className="qprimary" type="button" onClick={()=>Open(!open)}>{open?"Chiudi":"Accedi al cloud"}</button>}</div>{open&&page!=="board"&&<form onSubmit={e=>{e.preventDefault();enter("password")}}><div className="qfields"><label>Email account<input type="email" autoComplete="email" value={email} onChange={e=>Email(e.target.value)}/></label><label>Password account<input type="password" autoComplete="current-password" value={password} onChange={e=>Password(e.target.value)}/></label></div><div className="qbar"><button type="submit" className="qprimary" disabled={working}>Accedi</button><button type="button" disabled={working} onClick={()=>enter("link")}>Accedi tramite email</button></div><small>Usa lo stesso account su tutti i dispositivi. Dopo l'accesso potrai importare i quadri locali.</small></form>}</>}
+   {message&&<p role="status">{message}</p>}{cloud.notice&&<p role="status">{cloud.notice}</p>}{cloud.storageError&&<p role="alert" style={{color:"#a12c2c"}}>{cloud.storageError}</p>}
+ </section>
+}
 export default function QuadriStudio(){
- const [store,setStore]=useState(load),[page,P]=useState("home"),[tab,T]=useState("front"),[rows,R]=useState(3),[cols,C]=useState(18),[mode,Mode]=useState(""),[pole,Pole]=useState(0),[choice,Choice]=useState(null),[width,W]=useState(2),[mt,MT]=useState(2),[vigi,V]=useState(2),[query,Q]=useState(""),[active,A]=useState(null),[draft,D]=useState(null),[msg,Msg]=useState(""),[undo,U]=useState([]),[hover,H]=useState(null),[queue,Queue]=useState([]),[rowChoices,RC]=useState({}),[lastRow,LR]=useState(0),[quantities,Qty]=useState({}),[newName,NN]=useState(""),[clientName,CN]=useState(""),[clientId,CI]=useState(""),[siteName,SN]=useState(""),[clients,Clients]=useState([]),[sites,Sites]=useState([]),[clientError,CE]=useState(""),[sheet,Sheet]=useState([]),[articleSearch,AS]=useState(""),[articles,Articles]=useState([]),[articleRow,AR]=useState(null),[articleError,AE]=useState(""),[existingQuery,EQ]=useState(""),[brand,Brand]=useState(""),[mainId,MainId]=useState(""),[catalog,Catalog]=useState([]),[catalogState,CatalogState]=useState(""),[catalogRetry,RetryCatalog]=useState(0),[localCatalog,LocalCatalog]=useState([]),[filterRow,FilterRow]=useState(null),[filters,Filters]=useState({})
+ const [session,Session]=useState(undefined)
+ useEffect(()=>{
+   let active=true
+   supabase.auth.getSession().then(({data})=>{if(active)Session(data?.session||null)}).catch(()=>{if(active)Session(null)})
+   const {data}=supabase.auth.onAuthStateChange((_event,next)=>{if(active)Session(next||null)})
+   return()=>{active=false;data.subscription.unsubscribe()}
+ },[])
+ if(session===undefined)return <div className="qstudio">Caricamento quadri…</div>
+ return <QuadriWorkspace key={session?.user.id||"local"} session={session}/>
+}
+
+function QuadriWorkspace({session}){
+ const [page,P]=useState("home")
+ const cloud=useQuadriStore(session?.user.id,page),{store,setStore}=cloud
+ const [tab,T]=useState("front"),[rows,R]=useState(3),[cols,C]=useState(18),[mode,Mode]=useState(""),[pole,Pole]=useState(0),[choice,Choice]=useState(null),[width,W]=useState(2),[mt,MT]=useState(2),[vigi,V]=useState(2),[query,Q]=useState(""),[active,A]=useState(null),[draft,D]=useState(null),[msg,Msg]=useState(""),[undo,U]=useState([]),[hover,H]=useState(null),[queue,Queue]=useState([]),[rowChoices,RC]=useState({}),[lastRow,LR]=useState(0),[quantities,Qty]=useState({}),[newName,NN]=useState(""),[clientName,CN]=useState(""),[clientId,CI]=useState(""),[siteName,SN]=useState(""),[clients,Clients]=useState([]),[sites,Sites]=useState([]),[clientError,CE]=useState(""),[sheet,Sheet]=useState([]),[articleSearch,AS]=useState(""),[articles,Articles]=useState([]),[articleRow,AR]=useState(null),[articleError,AE]=useState(""),[existingQuery,EQ]=useState(""),[brand,Brand]=useState(""),[mainId,MainId]=useState(""),[catalog,Catalog]=useState([]),[catalogState,CatalogState]=useState(""),[catalogRetry,RetryCatalog]=useState(0),[localCatalog,LocalCatalog]=useState([]),[filterRow,FilterRow]=useState(null),[filters,Filters]=useState({})
  const [guided,Guided]=useState(null),[detailsOpen,DetailsOpen]=useState(false)
  const drag=useRef(null), q=store.boards.find(b=>b.id===store.id), ds=q?.devices||[]
- useEffect(()=>{try{localStorage.setItem(NEWKEY,JSON.stringify(store));localStorage.removeItem(KEY)}catch{Msg("Memoria locale non disponibile")}},[store])
  useEffect(()=>{if(page!=="create"&&page!=="board")return;let live=true;async function read(){let all=[];for(let offset=0;;offset+=500){const {data,error}=await supabase.from("clienti").select("id,nome").order("nome").range(offset,offset+499);if(!live)return;if(error){CE("ANAGRAFICHE NON DISPONIBILI: "+error.message);return}all.push(...(data||[]));if(!data||data.length<500)break}Clients(all);CE("")}read().catch(()=>{if(live)CE("ANAGRAFICHE NON DISPONIBILI")});return()=>{live=false}},[page])
  useEffect(()=>{Sites([]);if(!clientId)return;let live=true;supabase.from("cantieri").select("id,nome").eq("cliente_id",clientId).order("nome").then(({data,error})=>{if(live){Sites(data||[]);if(error)CE("CANTIERI NON DISPONIBILI")}});return()=>{live=false}},[clientId])
 
@@ -528,11 +740,12 @@ export default function QuadriStudio(){
 
  const tile={display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:8,minHeight:110,flex:"1 1 125px",whiteSpace:"normal",fontSize:15,textAlign:"center"}
  const shortcuts={display:"flex",flexWrap:"wrap",gap:8,margin:"10px 0"}
- return <div className="qstudio"><div className="qtop"><b>⚡ QUADRI 220V</b><span>V20 · COMPILAZIONE DIRETTA</span></div>
+ return <div className="qstudio"><div className="qtop"><b>⚡ QUADRI 220V</b><span>V21 · ARCHIVIO QUADRI</span></div>
+ <QuadriAccess session={session} cloud={cloud} page={page}/>
  {page==="home"&&<div style={{display:"grid",gap:12,maxWidth:560,margin:"24px auto"}}><button className="qprimary" style={{...tile,minHeight:140,fontSize:21}} onClick={newSheet}><span style={{fontSize:34}}>＋</span>NUOVO QUADRO</button><button style={{...tile,minHeight:140,fontSize:21}} onClick={()=>{P("existing");Msg("")}}><span style={{fontSize:32}}>▤</span>QUADRI ESISTENTI</button></div>}
  {page==="existing"&&<><h3>QUADRI ESISTENTI</h3><input placeholder="CERCA CLIENTE, CANTIERE O QUADRO" value={existingQuery} onChange={e=>EQ(upper(e.target.value))}/>{!store.boards.length&&<p>Non ci sono ancora quadri salvati.</p>}{store.boards.filter(b=>upper([b.name,b.cliente,b.cantiere].join(" ")).includes(existingQuery)).map(b=><div key={b.id} className="qbar" style={{background:"white",padding:10,borderRadius:8}}><button onClick={()=>open(b.id)} style={{flex:1,textAlign:"left"}}>{upper(b.name)||"QUADRO DA COMPILARE"}<br/><small>{upper(b.cliente)} · {upper(b.cantiere)}<br/>{b.rows} file × {b.cols} moduli · {b.devices.length} dispositivi</small></button><button onClick={()=>deleteBoard(b.id)}>Elimina</button></div>)}<button onClick={home}>← Indietro</button></>}
  {page==="create"&&<><h3>NUOVO QUADRO</h3><p className="qhint">Compila i dati e conferma: lo schema unifilare sarà subito visibile, anche senza interruttori.</p><div className="qfields"><label>NOME QUADRO<input list="board-names" value={newName} onChange={e=>NN(upper(e.target.value))}/><datalist id="board-names">{[...new Set(store.boards.map(b=>upper(b.name)))].map(n=><option key={n} value={n}/>)}</datalist></label><label>CLIENTE<input list="client-names" value={clientName} onChange={e=>{const v=upper(e.target.value),matches=clients.filter(c=>upper(c.nome)===v);CN(v);CI(matches.length===1?matches[0].id:"");SN("")}} placeholder="CERCA CLIENTE"/><datalist id="client-names">{clients.filter(c=>upper(c.nome).includes(clientName)).slice(0,100).map(c=><option key={c.id} value={upper(c.nome)}/>)}</datalist></label><label>CANTIERE<input list="site-names" value={siteName} onChange={e=>SN(upper(e.target.value))}/><datalist id="site-names">{sites.map(c=><option key={c.id} value={upper(c.nome)}/>)}</datalist></label><label>MARCA PRINCIPALE INTERRUTTORI<select value={brand} onChange={e=>Brand(e.target.value)}><option value="">DA SCEGLIERE</option>{BRANDS.map(b=><option key={b} value={b}>{b}</option>)}</select></label></div>{clientError&&<p>{clientError}</p>}<h3>DIMENSIONI QUADRO</h3><div className="qfields"><label>Numero file<StepNumber label="Numero file" max={12} value={rows} onChange={R}/></label><label>Moduli per fila<StepNumber label="Moduli per fila" value={cols} onChange={C}/></label></div><div className="qbar">{[6,8,12,18,24,36,48].map(n=><button key={n} className={cols===n?"qprimary":""} onClick={()=>C(n)}>{n} M</button>)}</div><div style={{background:"#d3dbd7",padding:10,borderRadius:8,display:"grid",gap:8}}>{Array.from({length:rows},(_,r)=><div key={r} style={{display:"flex",alignItems:"center",gap:6}}><small style={{width:20}}>{r+1}</small><div style={{flex:1,display:"grid",gridTemplateColumns:"repeat("+cols+",minmax(0,1fr))",background:"#aab6b0",padding:3}}>{Array.from({length:cols},(_,c)=><div key={c} style={{height:38,background:"#f7f8f6",border:"1px solid #aeb9b1",display:"grid",placeItems:"center",fontSize:10}}>{cols<=24?c+1:""}</div>)}</div></div>)}</div><div className="qbar"><b>{rows*cols} moduli totali</b></div><div className="qbar"><button onClick={home}>← Indietro</button><button className="qprimary" style={{flex:1}} onClick={create}>CONFERMA E CONTINUA →</button></div></>}
- {page==="board"&&q&&<><div className="qbar"><button onClick={home}>← Quadri</button><b>{q.name}</b><button disabled={!undo.length} onClick={()=>{setStore(undo.at(-1));U(h=>h.slice(0,-1));reset();Msg("Ultima modifica annullata")}}>↶ Annulla</button></div>
+ {page==="board"&&q&&<><div className="qbar"><button onClick={home}>← Quadri</button><b>{q.name}</b><button disabled={!undo.length} onClick={()=>{if(session)setStore(s=>({...s,boards:s.boards.map(b=>b.id===s.id?(undo.at(-1).boards.find(x=>x.id===b.id)||b):b)}));else setStore(undo.at(-1));U(h=>h.slice(0,-1));reset();Msg("Ultima modifica annullata")}}>↶ Annulla</button></div>
  {tab==="front"&&<><div style={{border:"1px solid #9ebde0",borderRadius:8,padding:10,margin:"8px 0",background:"#edf4fb"}}><label style={{fontWeight:700}}>MARCA INTERRUTTORI DEL QUADRO<select value={q.brand||""} onChange={e=>commit({brand:e.target.value})} style={{width:"100%",display:"block",marginTop:4}}><option value="">SCEGLI MARCA</option>{allBrands.map(b=><option key={b} value={b}>{b}</option>)}</select></label><small>Marca proposta per i nuovi interruttori, modificabile per singolo articolo.</small></div><h3 style={{margin:"12px 0"}}>3. Fronte quadro e inserimento multiplo</h3><div style={shortcuts}>{[["switch","▦","SCELTA INTERRUTTORI"],["archive","▤","ARCHIVIO INTERRUTTORI"],["other","⊕","ALTRI DISPOSITIVI"]].map(([m,i,n])=><button key={m} className={mode===m?"qprimary":""} style={tile} onClick={()=>{Mode(mode===m?"":m);Pole(0);Choice(null);A(null);D(null);Q("");Msg("")}}><span style={{fontSize:28}}>{i}</span>{n}</button>)}</div>
  {mode&&<div style={{background:"white",border:"1px solid #b5c5d3",borderRadius:8,padding:12,margin:"10px 0"}}><div className="qbar" style={{marginTop:0}}><b style={{flex:1}}>{mode==="switch"?"Scelta interruttori":mode==="archive"?"Archivio interruttori":"Altri dispositivi"}</b><button onClick={()=>{Mode("");Choice(null)}}>Chiudi ✕</button></div>
  {mode==="switch"&&<><div style={shortcuts}>{[1,"1P+N",2,3,4].map(n=><button key={n} className={pole===n?"qprimary":""} style={{flex:1,minHeight:52,fontSize:18}} onClick={()=>{Pole(n);Choice(null)}}>{poleLabel(n)}</button>)}</div>{pole&&(pole===1?["Magnetotermico","Sezionatore"]:["Magnetotermico","Magnetotermico differenziale",COMPOSITE,"Differenziale","Sezionatore"]).map(t=><div className="qbar" key={t} style={{borderBottom:"1px solid #e1e6eb",paddingBottom:8}}><div style={{width:42,height:55}}><DeviceGraphic d={{type:t,mt:poleCount(pole),vigi:poleCount(pole)}}/></div><b style={{flex:1}}>{t==="Differenziale"?"Differenziale puro":t}</b>{picker(t,pole)}</div>)}</>}
@@ -563,5 +776,5 @@ export default function QuadriStudio(){
  {tab==="schema"&&<>{guided?<GuidedDevice key={guided._key} initial={guided} board={q} boards={externalBoards} catalog={mergedCatalog} imported={imported} memory={store.articleMemory||{}} onSave={guidedSave} onCancel={()=>{if(window.confirm("Annullare le modifiche della colonna?"))Guided(null)}} onCopy={d=>guidedOpen(d,true)} onDelete={guidedDelete} onFinish={finishSheet} renderSheet={renderSheet}/>:renderSheet(null)}<BoardBom board={q}/>{!guided&&<div className="qbar"><button onClick={()=>{reset();T("front")}}>FRONTE QUADRO</button><button onClick={()=>{reset();T("labels")}}>ETICHETTE</button></div>}</>}
  {tab==="labels"&&<><div className="qfields"><label>Modulo (mm)<input type="number" min="10" max="30" step=".1" value={q.mm} onChange={e=>Number(e.target.value)>0&&commit({mm:Number(e.target.value)})}/></label><label>Altezza (mm)<input type="number" min="6" max="40" step=".5" value={q.height} onChange={e=>Number(e.target.value)>0&&commit({height:Number(e.target.value)})}/></label><label>Formato<select value={q.paper} onChange={e=>commit({paper:e.target.value})}><option>A3</option><option>A4</option></select></label><button onClick={()=>window.print()}>Stampa 100%</button></div><style>{'@page{size:'+q.paper+' landscape;margin:8mm}'}</style><div className="qprint">{Array.from({length:q.rows},(_,r)=>{let cells=[];for(let c=0;c<q.cols;){const d=occ(r,c),w=d?.w||1;cells.push({c,w,name:d?.name||""});c+=w}let strips=[[]],sum=0;cells.forEach(cell=>{if(sum&&sum+cell.w*q.mm>(q.paper==="A4"?277:400)){strips.push([]);sum=0}strips.at(-1).push(cell);sum+=cell.w*q.mm});return <div key={r}>{strips.map((strip,i)=><div className="qstrip" key={i}>{strip.map(d=><div className="qprintcell" key={d.c} style={{width:d.w*q.mm+"mm",height:q.height+"mm"}}><PrintLabel text={d.name} max={Math.min(22,q.height*1.5)} width={Math.max(1,(d.w*q.mm-1.2)*96/25.4)} height={Math.max(1,(q.height-1.2)*96/25.4)}/></div>)}</div>)}</div>})}</div></>}
  <details style={{marginTop:10}}><summary>Altre funzioni del quadro</summary><div className="qbar"><button onClick={()=>{T("front");reset()}}>Fronte quadro</button><button onClick={()=>{T("schema");reset()}}>Schema unifilare</button><button onClick={()=>{T("labels");reset()}}>Etichette</button></div><div className="qfields"><label>Nome quadro<input key={q.id+"nome"} defaultValue={q.name} onBlur={e=>e.target.value.trim()&&commit({name:upper(e.target.value.trim())})}/></label><label>Cliente<input key={q.id+"cli"} defaultValue={q.cliente} onBlur={e=>commit({cliente:e.target.value})}/></label><label>Cantiere<input key={q.id+"can"} defaultValue={q.cantiere} onBlur={e=>commit({cantiere:e.target.value})}/></label></div></details></>}
- <div className="qstatus" role="status">{msg}</div><p className="qhint">Quadri e archivio salvati in questo browser. Versione di prova.</p></div>
+ <div className="qstatus" role="status">{msg}</div><p className="qhint">{session?"Archivio cloud del tuo account; controlla lo stato di sincronizzazione. Una cache è conservata su questo dispositivo.":"Quadri e archivio salvati su questo dispositivo. Accedi al cloud per sincronizzarli."}</p></div>
 }

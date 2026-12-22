@@ -13,7 +13,7 @@ const poleCount=p=>p==="1P+N"?2:Number(p)||2
 const poleLabel=p=>(p==="1P+N"||p==="3P+N")?p:p?p+"P":""
 const ordered=ds=>[...ds].sort((a,b)=>a.r-b.r||a.c-b.c)
 const MAIN_TYPES=["Sezionatore","Magnetotermico","Magnetotermico differenziale","Differenziale",COMPOSITE]
-const BRANDS=["SCHNEIDER ELECTRIC","EATON","BTICINO","ABB","HAGER","GEWISS","SIEMENS","LEGRAND","MISTO"]
+const BRANDS=["SCHNEIDER ELECTRIC","EATON","BTICINO","ABB","HAGER","GEWISS","SIEMENS","LEGRAND","THEBEN","MISTO"]
 function normalizeBrand(v,c=""){const p=upper(v).trim(),prefix=upper(c).slice(0,3);if(/SCHNEIDER|MERLIN GERIN/.test(p)||prefix==="SNR")return "SCHNEIDER ELECTRIC";if(/EATON|MOELLER/.test(p)||prefix==="EAO")return "EATON";return BRANDS.find(b=>b!=="MISTO"&&p.includes(b))||({BTI:"BTICINO",ABB:"ABB",GEW:"GEWISS",FIN:"FINDER",VIW:"VIMAR",SIE:"SIEMENS",HAG:"HAGER"})[prefix]||p}
 const codeKey=v=>upper(v).replace(/[\s.-]/g,"")
 const wordsMatch=(a,v)=>upper(v).trim().split(/\s+/).every(w=>upper([a.codice,a.descrizione,a.brand,a.series].join(" ")).includes(w)||codeKey(a.codice).includes(codeKey(w)))
@@ -63,7 +63,7 @@ function BoardBom({board}){
 }
 function technical(a){
  const t=upper(a.descrizione),p=upper(a.produttore),c=upper(a.codice)
- const brand=normalizeBrand(p,c)
+ const brand=normalizeBrand(p||(/\bTHEBEN\b/.test(t)?"THEBEN":""),c)
  let type=({"MAGNETOTERMICI":"Magnetotermico","MAGNETOTERMICI DIFFERENZIALI":"Magnetotermico differenziale","DIFFERENZIALI PURI":"Differenziale","BLOCCHI DIFFERENZIALI":"Blocco Vigi","SEZIONATORI":"Sezionatore","CONTATTORI":"Contattore","SCARICATORI":"Scaricatore","RELÈ":"Relè"})[upper(a.tipologia)]||""
  if(/BLOC[.\s-]*(?:CO[.\s-]*)?(?:VIGI|DIFF)/.test(t))type="Blocco Vigi"
  else if(/MAGNETOT(?:ERMIC[OI])?[.\s-]*DIFF|MAGN[.\s-]*DIFF|\b(?:MTD|RCBO|ICV40[A-Z]*)\b/.test(t))type="Magnetotermico differenziale"
@@ -71,8 +71,8 @@ function technical(a){
  else if(/DIFFERENZIAL|INT[.\s-]*DIFF|\b(?:RCCB|IID|F200)\b/.test(t))type="Differenziale"
  else if(/MAGNETOT|\b(?:MCB|IC40[A-Z]*|IC60[A-Z]*|FAZ|PLS4|PLN4|C120[NH]?)\b/.test(t))type="Magnetotermico"
  else if(/CONTATTOR/.test(t))type="Contattore"
- else if(/OROLOGIO.*DIG|ORARIO.*DIG/.test(t))type="Orologio digitale"
- else if(/OROLOGIO.*ANALOG/.test(t))type="Orologio analogico"
+ else if(/(?:OROLOG(?:IO|I)|ORARI[OI]|PROGRAMMATOR[EI]\s+ORARI[OI])[^\n]*\bDIG(?:IT(?:AL[EI])?)?\b|\bDIGITAL[EI]\b[^\n]*(?:OROLOG(?:IO|I)|ORARI[OI])/.test(t+" "+upper(a.tipologia)))type="Orologio digitale"
+ else if(/(?:OROLOG(?:IO|I)|ORARI[OI]|PROGRAMMATOR[EI]\s+ORARI[OI])[^\n]*\b(?:ANALOG(?:IC[OIAE])?|MECCANIC[OIAE]|CAVALIERI)\b|\bANALOGIC[OI]\b[^\n]*(?:OROLOG(?:IO|I)|ORARI[OI])/.test(t+" "+upper(a.tipologia)))type="Orologio analogico"
  else if(/PASSO[ -]*PASSO|REL[ÈE].*IMPULS/.test(t))type="Relè"
  else if(/SCARICATORE|\bSPD\b/.test(t))type="Scaricatore"
  else if(/PORTAFUSIB/.test(t))type="Portafusibile"

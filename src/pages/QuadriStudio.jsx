@@ -275,11 +275,11 @@ function StepNumber({value,onChange,min=1,max=48,step=1,label="Quantità",compac
  </span>
 }
 
-function SchemaSymbol({type,x,y}){
+function SchemaSymbol({type,x,y,upright=false}){
  const mt=type==="Magnetotermico"||type==="Magnetotermico differenziale"||type===COMPOSITE,rcd=type==="Differenziale"||type==="Magnetotermico differenziale"||type===COMPOSITE||type==="Blocco Vigi",sw=mt||rcd||type==="Sezionatore"||type==="Contattore"
  return <g transform={"translate("+x+","+y+")"} stroke="#17202a" strokeWidth="1.7" fill="none" strokeLinecap="round" strokeLinejoin="round">
  <path d="M0 -25 V-16 M0 16 V25"/>
- {sw?<><circle cx="0" cy="-14" r="2"/><circle cx="0" cy="14" r="2"/><path d="M0 12 L13 -13"/>{mt&&<><path d="M-5 -6 L5 -12 M-5 -12 L5 -6"/><path d="M-9 5 H-5 V-1 H-1"/></>}{rcd&&<><ellipse cx="0" cy="3" rx="9" ry="4"/><path d="M9 3 H20 V-9" strokeDasharray="3 2"/></>}{type==="Contattore"&&<rect x="-18" y="-9" width="9" height="18"/>}</>:type==="Portafusibile"?<><path d="M0 -16 V16"/><rect x="-6" y="-13" width="12" height="26" fill="#fff"/><path d="M0 -13 V13"/></>:type==="Spia luminosa"?<><circle r="15"/><path d="M-10 -10 L10 10 M10 -10 L-10 10"/></>:type.startsWith("Orologio")?<><circle r="15"/><path d="M0 -10 V0 H9"/></>:<><rect x="-15" y="-16" width="30" height="32" fill="#fff"/><text x="0" y="4" fill="#17202a" stroke="none" fontSize="10" textAnchor="middle">{type==="Scaricatore"?"SPD":type==="Relè"?"K":type==="Trasformatore"?"T":"D"}</text></>}
+ {sw?<><circle cx="0" cy="-14" r="2"/><circle cx="0" cy="14" r="2"/><path d="M0 12 L13 -13"/>{mt&&<><path d="M-5 -6 L5 -12 M-5 -12 L5 -6"/><path d="M-9 5 H-5 V-1 H-1"/></>}{rcd&&<><ellipse cx="0" cy="3" rx="9" ry="4"/><path d="M9 3 H20 V-9" strokeDasharray="3 2"/></>}{type==="Contattore"&&<rect x="-18" y="-9" width="9" height="18"/>}</>:type==="Portafusibile"?<><path d="M0 -16 V16"/><rect x="-6" y="-13" width="12" height="26" fill="#fff"/><path d="M0 -13 V13"/></>:type==="Spia luminosa"?<><circle r="15"/><path d="M-10 -10 L10 10 M10 -10 L-10 10"/></>:type.startsWith("Orologio")?<><circle r="15"/><path d="M0 -10 V0 H9"/></>:<><rect x="-15" y="-16" width="30" height="32" fill="#fff"/><text x="0" y="4" fill="#17202a" stroke="none" fontSize="10" textAnchor="middle" transform={upright?"rotate(90)":undefined}>{type==="Scaricatore"?"SPD":type==="Relè"?"K":type==="Trasformatore"?"T":"D"}</text></>}
  </g>
 }
 const schemaLines=(value,max=25)=>{const words=upper(value).split(/\s+/).filter(Boolean),out=[];let line="";for(const word of words){if(line&&(line+" "+word).length>max){out.push(line);line=""}while(word.length>max&&!line){out.push(word.slice(0,max));line=word.slice(max);break}if(word.length<=max)line=line?line+" "+word:word}if(line)out.push(line);return out.length?out:[""]}
@@ -382,8 +382,100 @@ function SheetBoard({board,clients,sites,imported,memory,onPatch}){
  {b.modules&&Number(b.modules)!==board.rows*board.cols&&<small style={{color:"#a12c2c"}}>Capacità contenitore da verificare.</small>}
  <small>Scorri il riquadro per tutti i dati. Salvataggio all'uscita dal campo.</small></div>
 }
+
+// La vista compatta usa una riga per dispositivo, non una colonna per dispositivo.
+// I rami partono sempre dal morsetto di uscita del genitore reale.
+function compactSchemaLayout(board,boards){
+ const devices=ordered(board.devices||[]),by=new Map(devices.map(d=>[d.id,d])),children=new Map(),groups=new Map(),seen=new Set(),rows=[],sources=[],nodes=[]
+ for(const d of devices){if(by.has(d.feed)){if(!children.has(d.feed))children.set(d.feed,[]);children.get(d.feed).push(d)}else{const f=d.feed||"";if(!groups.has(f))groups.set(f,[]);groups.get(f).push(d)}}
+ const rowH=54
+ let maxDepth=0,invalid=0
+ function sourceInfo(f){
+  if(f==="rete")return {label:"ALIMENTAZIONE ENEL",valid:true}
+  if(String(f).startsWith("board:")){const b=(boards||[]).find(a=>"board:"+a.id===f);return b&&b.id!==board.id?{label:"DA QUADRO: "+boardLabel(b),valid:sameCustomer(b,board,boards)}:{label:"QUADRO A MONTE NON DISPONIBILE",valid:false}}
+  return {label:"ALIMENTAZIONE DA DEFINIRE",valid:false}
+ }
+ function visit(d,depth,valid){
+  if(seen.has(d.id))return null
+  seen.add(d.id);maxDepth=Math.max(maxDepth,depth);if(!valid)invalid++
+  const n={d,depth,valid,row:rows.length,children:[]};rows.push(n);nodes.push(n)
+  for(const c of children.get(d.id)||[]){const child=visit(c,depth+1,valid);if(child)n.children.push(child)}
+  return n
+ }
+ function addGroup(info,roots){
+  const g={...info,row:rows.length,children:[]};rows.push(g);sources.push(g)
+  for(const d of roots){const n=visit(d,0,info.valid);if(n)g.children.push(n)}
+ }
+ for(const [f,roots] of groups)addGroup(sourceInfo(f),roots)
+ for(const d of devices)if(!seen.has(d.id))addGroup({label:"COLLEGAMENTO CIRCOLARE DA VERIFICARE",valid:false},[d])
+ // Lasciamo un corridoio fisso tra il filo e le descrizioni, anche nei quadri a più livelli.
+ const labelX=116+maxDepth*66,width=labelX+348,height=Math.max(108,rows.length*rowH),x=n=>68+n.depth*66,y=n=>n.row*rowH+rowH/2
+ return {devices,nodes,sources,rows,rowH,labelX,width,height,x,y,invalid}
+}
+const compactLines=(value,max=40,limit=2)=>{
+ const chars=String(value??"").trim().replace(/\s+/g," "),lines=[];let rest=chars
+ while(rest&&lines.length<limit){if(rest.length<=max){lines.push(rest);rest="";break}let cut=rest.lastIndexOf(" ",max);if(cut<Math.floor(max*.55))cut=max;lines.push(rest.slice(0,cut));rest=rest.slice(cut).trim()}
+ if(rest&&lines.length)lines[lines.length-1]=lines.at(-1).slice(0,max-1)+"…"
+ return lines
+}
+function CompactSchema({board,boards,action}){
+ const [format,Format]=useState("A4"),[fit,Fit]=useState(true),svg=useRef(null)
+ const {devices,nodes,sources,rows,rowH,labelX,width,height,x,y,invalid}=compactSchemaLayout(board,boards)
+ const indices=new Map(devices.map((d,i)=>[d.id,i+1]))
+ const name=d=>upper(d.name||(d.id===board.mainId?"GENERALE QUADRO":d.type+" DA NOMINARE"))
+ const specs=d=>[ABBR[d.type]||upper(d.type),poleLabel(d.poles),d.amp?(d.curve||"")+d.amp+" A":"",d.breaking?d.breaking+" kA":"",d.ma?d.ma+" mA":"",d.rcd?"TIPO "+d.rcd:"",d.cable?"LINEA "+upper(d.cable)+(/MM|MM²/i.test(d.cable)?"":" mm²"):""].filter(Boolean).join(" · ")
+ function printCompact(){
+  if(!svg.current)return
+  const f=document.createElement("iframe");f.style.cssText="position:fixed;left:-10000px;top:0;width:1px;height:1px;border:0";document.body.appendChild(f)
+  const doc=f.contentDocument,win=f.contentWindow;if(!doc||!win){f.remove();return}
+  doc.title=board.name+" - Schema unifilare compatto"
+  const style=doc.createElement("style");style.textContent="@page{size:"+format+" portrait;margin:8mm}html,body{margin:0;color:#17202a;font:11px Arial,sans-serif}.page{break-after:page;page-break-after:always}.page:last-child{break-after:auto;page-break-after:auto}.head{font-size:15px;font-weight:bold;margin:0 0 4mm}.sub{font-size:11px;font-weight:normal;display:block;margin-top:2mm}.foot{margin-top:3mm;border-top:1px solid #bbb;padding-top:2mm;font-size:10px}svg{display:block;width:100%;height:auto;max-height:"+(format==="A3"?"365":"239")+"mm}";doc.head.appendChild(style)
+  const perPage=format==="A3"?20:13,total=Math.max(1,Math.ceil(rows.length/perPage)),count=Math.max(rows.length,2)
+  for(let i=0;i<total;i++){
+   const page=doc.createElement("div");page.className="page"
+   const head=doc.createElement("div");head.className="head";head.textContent=upper(board.name)+" — SCHEMA UNIFILARE"
+   const sub=doc.createElement("span");sub.className="sub";sub.textContent=[board.cliente,board.cantiere].filter(Boolean).map(upper).join(" · ");head.appendChild(sub);page.appendChild(head)
+   const start=i*perPage*rowH,end=Math.min(count,(i+1)*perPage)*rowH,copy=doc.importNode(svg.current,true)
+   copy.removeAttribute("style");copy.setAttribute("viewBox","0 "+start+" "+width+" "+(end-start));copy.setAttribute("preserveAspectRatio","xMinYMin meet");page.appendChild(copy)
+   const foot=doc.createElement("div");foot.className="foot";foot.textContent="BOZZA TECNICA DA VERIFICARE · Pagina "+(i+1)+"/"+total+(total>1?" · Le linee al bordo continuano nella tavola adiacente.":"")+(invalid?" · Alimentazioni da verificare: "+invalid:"");page.appendChild(foot);doc.body.appendChild(page)
+  }
+  win.addEventListener("afterprint",()=>f.remove(),{once:true});win.focus();win.print()
+ }
+ const wire=(children,busX,startX,startY,valid,source=false)=>{
+  if(!children.length)return null
+  const stroke=valid?"#17202a":"#a15b00",last=y(children.at(-1))
+  return <g stroke={stroke} strokeWidth="1.7" fill="none" strokeLinecap="round" strokeLinejoin="round" strokeDasharray={valid?undefined:"5 3"}>
+   <path d={"M"+startX+" "+startY+" H"+busX+" V"+last}/>
+   {children.map((c,i)=><g key={c.d.id}><path d={"M"+busX+" "+y(c)+" H"+(x(c)-25)}/>{i<children.length-1&&<circle cx={busX} cy={y(c)} r="2.6" fill={stroke} strokeDasharray="none"/>}</g>)}
+   {source&&<circle cx={busX} cy={startY} r="3" fill="white" strokeDasharray="none"/>}
+  </g>
+ }
+ return <div>
+  <div className="qbar" style={{margin:"4px 0 8px",gap:6}}><span style={{fontWeight:650,color:"#25496a"}}>{devices.length} DISPOSITIVI</span><button type="button" aria-pressed={fit} onClick={()=>Fit(v=>!v)}>{fit?"100%":"ADATTA"}</button><select aria-label="Formato stampa compatta" value={format} onChange={e=>Format(e.target.value)}><option>A4</option><option>A3</option></select><button className="qprimary" type="button" onClick={printCompact}>STAMPA / PDF</button></div>
+  {invalid>0&&<p role="alert" style={{padding:7,margin:"4px 0 8px",background:"#fff0d6",color:"#855200",borderRadius:5,fontSize:12}}>{invalid} dispositivi con alimentazione da verificare.</p>}
+  <div style={{overflowX:"auto",background:"white",border:"1px solid #b5c5d3",borderRadius:6}}>
+   <svg ref={svg} xmlns="http://www.w3.org/2000/svg" viewBox={"0 0 "+width+" "+height} role="group" aria-label="Schema unifilare compatto" style={{display:"block",width:fit?"100%":width+"px",maxWidth:fit?width+"px":"none",minWidth:fit?Math.min(width,400)+"px":width+"px",height:"auto",margin:"0 auto"}} fontFamily="Arial, Helvetica, sans-serif">
+    <rect width={width} height={height} fill="white"/>
+    {nodes.map(n=><g key={"bg-"+n.d.id}><rect x={labelX-8} y={n.row*rowH+1} width={width-labelX+5} height={rowH-2} rx="3" fill={n.d.id===board.mainId?"#e6f0fa":n.row%2?"#f6f8fa":"#fff"}/><path d={"M"+(labelX-8)+" "+((n.row+1)*rowH-.5)+" H"+(width-3)} stroke="#e0e6eb" strokeWidth=".6"/></g>)}
+    {sources.map(g=><g key={"s-"+g.row}>{wire(g.children,24,24,y(g),g.valid,true)}<title>{g.label}</title>{compactLines(g.label,Math.floor((width-42)/7.7),2).map((line,i,lines)=><text key={i} x="36" y={y(g)+4+i*13-(lines.length>1?7:0)} fontSize="12" fontWeight="bold" fill={g.valid?"#204975":"#a15b00"}>{upper(line)}</text>)}</g>)}
+    {nodes.map(n=><g key={"w-"+n.d.id}>{n.children.length?wire(n.children,x(n)+34,x(n)+25,y(n),n.valid):<path d={"M"+(x(n)+25)+" "+y(n)+" h11 m-5 -4 l5 4 -5 4"} stroke="#17202a" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round"/>}</g>)}
+    {nodes.map(n=>{const d=n.d,py=y(n),px=x(n),names=compactLines("Q"+indices.get(d.id)+"  "+name(d),34,2),tech=compactLines(specs(d),47,2),top=py-(names.length+tech.length-1)*6.5;return <g key={d.id} {...action(d)} aria-label={"Modifica Q"+indices.get(d.id)+" "+name(d)}>
+     <title>{name(d)+" — "+specs(d)+(d.model?" — "+upper(d.model):"")}</title>
+     <rect x={px-27} y={py-22} width="55" height="44" fill="transparent"/>
+     <g transform={"translate("+px+" "+py+") rotate(-90)"}><SchemaSymbol type={d.type} x={0} y={0} upright/></g>
+     <rect x={labelX-8} y={n.row*rowH+1} width={width-labelX+5} height={rowH-2} fill="transparent"/>
+     {names.map((line,i)=><text key={"name-"+i} x={labelX} y={top+i*13+4} fontSize="13" fontWeight="bold" fill="#17202a">{line}</text>)}
+     {tech.map((line,i)=><text key={"tech-"+i} x={labelX} y={top+(names.length+i)*13+4} fontSize="11" fill="#33475b">{line}</text>)}
+    </g>})}
+    {!devices.length&&<text x="18" y="46" fontSize="14" fill="#526477">Aggiungi il generale del quadro per iniziare.</text>}
+   </svg>
+  </div>
+  <small style={{display:"block",color:"#526477",marginTop:6}}>Tocca un dispositivo per modificarlo. Simboli e collegamenti da verificare prima dell'uso esecutivo.</small>
+ </div>
+}
+
 function TechnicalTable({board,boards,onEdit,onCopy,onDetails,editor,boardPanel,onAdd,onFinish}){
- const [format,Format]=useState("A3"),[scale,Scale]=useState(null),svg=useRef(null),press=useRef(null),blocked=useRef(0)
+ const [format,Format]=useState("A3"),[view,View]=useState("compact"),svg=useRef(null),press=useRef(null),blocked=useRef(0)
  const scroller=useRef(null),draftId=editor?(editor.draft.id||editor.draft._key):null,live=editor?{...editor.draft,id:draftId}:null,list=ordered(board.devices||[]).map(d=>d.id===draftId?live:d);if(live&&!list.some(d=>d.id===draftId))list.push(live);const by=new Map(list.map(d=>[d.id,d])),arr=[],depth={},seen=new Set()
  function visit(d,level){if(seen.has(d.id))return;seen.add(d.id);arr.push(d);depth[d.id]=level;list.filter(a=>a.feed===d.id).forEach(a=>visit(a,level+1))}
  list.filter(d=>!by.has(d.feed)).forEach(d=>visit(d,0));list.filter(d=>!seen.has(d.id)).forEach(d=>visit(d,0))
@@ -399,8 +491,17 @@ function TechnicalTable({board,boards,onEdit,onCopy,onDetails,editor,boardPanel,
  const action=d=>({onPointerDown:e=>{if(e.button!==0)return;cancel();press.current={x:e.clientX,y:e.clientY,timer:setTimeout(()=>{cancel();blocked.current=Date.now()+1500;onCopy(d)},4000)}},onPointerMove:e=>{if(press.current&&Math.hypot(e.clientX-press.current.x,e.clientY-press.current.y)>10)cancel()},onPointerUp:cancel,onPointerCancel:cancel,onContextMenu:e=>e.preventDefault(),onClick:()=>{if(Date.now()>blocked.current)onEdit(d)},style:{cursor:"pointer",userSelect:"none",WebkitTouchCallout:"none"},role:"button",tabIndex:0,onKeyDown:e=>{if(e.key==="Enter")onEdit(d)}})
  useLayoutEffect(()=>{if(scroller.current&&draftId){const i=arr.findIndex(d=>d.id===draftId);if(i>=0)scroller.current.scrollLeft=i*col}},[editor?.draft._key]);
  function print(){if(!svg.current||editor)return;const f=document.createElement("iframe");f.style.cssText="position:fixed;left:-10000px;top:0;width:1px;height:1px;border:0";document.body.appendChild(f);const doc=f.contentDocument;if(!doc){f.remove();return}const st=doc.createElement("style");st.textContent="@page{size:"+format+" landscape;margin:8mm}body{margin:0}svg{width:100%;height:auto;max-height:"+(format==="A3"?"275":"188")+"mm}";doc.head.appendChild(st);const copy=doc.importNode(svg.current,true);copy.removeAttribute("style");doc.body.appendChild(copy);f.contentWindow.addEventListener("afterprint",()=>f.remove(),{once:true});f.contentWindow.focus();f.contentWindow.print()}
+ if(view==="compact")return <section style={{background:"#eef3f8",padding:10,borderRadius:10,margin:"10px 0"}}>
+  <div className="qbar" style={{margin:"0 0 5px",gap:6}}><b style={{flex:1,fontSize:16}}>{editor?"DATI DISPOSITIVO":"SCHEMA UNIFILARE"}</b><button type="button" onClick={()=>View("full")}>FOGLIO COMPLETO</button></div>
+  {editor?<div style={{background:"white",padding:10,borderRadius:6,border:"1px solid #b5c5d3"}}>
+   <b>{editor.draft.name||"NUOVO DISPOSITIVO"}</b><div className="qfields" style={{margin:"8px 0",gap:8}}>{fields.filter(([k])=>k!=="AZIONI"&&editor.cells[k]!=null).map(([k])=><div key={k} style={{minWidth:0,gridColumn:["RICERCA ARTICOLO","RICERCA VIGI","FOTO PRODOTTO","FOTO VIGI","COMPATIBILITÀ MT/VIGI"].includes(k)?"1 / -1":undefined}}><label style={{fontSize:11,fontWeight:700,color:"#37506a",marginBottom:3,display:"block"}}>{k}</label>{editor.cells[k]}</div>)}</div>{editor.cells["AZIONI"]}
+  </div>:<><div style={{fontWeight:700,color:"#25496a",overflowWrap:"anywhere"}}>{upper(board.name)}</div><small>{[board.cliente,board.cantiere].filter(Boolean).join(" · ")}</small><CompactSchema key={board.id} board={board} boards={boards} action={action}/></>}
+  {editor?.error&&<p role="alert" style={{color:"#a12c2c"}}>{editor.error}</p>}
+  <details style={{marginTop:8,background:"white",borderRadius:5,padding:7,border:"1px solid #c1d1e0"}}><summary style={{cursor:"pointer",fontWeight:650}}>DATI QUADRO · {used}/{board.rows*board.cols} MODULI</summary><div style={{marginTop:6,maxWidth:520}}>{boardPanel}</div></details>
+  <div className="qbar" style={{marginBottom:0}}><button className="qprimary" style={{flex:1,minHeight:44}} onClick={()=>editor?editor.save("add"):onAdd()}>＋ AGGIUNGI INTERRUTTORE</button><button style={{flex:1,minHeight:44,background:"#198754",color:"white"}} onClick={()=>editor?editor.save("finish"):onFinish()}>FINE QUADRO</button></div>
+ </section>
  return <section style={{background:"#eef3f8",padding:10,borderRadius:10,margin:"10px 0"}}>
- <div className="qbar"><b style={{flex:1}}>SCHEMA UNIFILARE · {arr.length} DISPOSITIVI</b><select value={format} onChange={e=>Format(e.target.value)}><option>A3</option><option>A4</option></select><button disabled={!!editor} onClick={print}>STAMPA / PDF</button></div>
+ <div className="qbar"><b style={{flex:1}}>FOGLIO COMPLETO · {arr.length} DISPOSITIVI</b><button type="button" onClick={()=>View("compact")}>SCHEMA COMPATTO</button><select value={format} onChange={e=>Format(e.target.value)}><option>A3</option><option>A4</option></select><button disabled={!!editor} onClick={print}>STAMPA / PDF</button></div>
  <small>Tocca per modificare · usa COPIA nella riga AZIONI per duplicare</small>
  <div ref={scroller} style={{overflowX:"auto",maxWidth:"100%",background:"white",border:"1px solid #bac9d6",borderRadius:6,marginTop:8}}><table style={{borderCollapse:"separate",borderSpacing:0,tableLayout:"fixed",width,minWidth:width,fontSize:12,color:"#17202a"}}><colgroup><col style={{width:left}}/>{Array.from({length:Math.max(1,arr.length)},(_,i)=><col key={i} style={{width:col}}/>)}</colgroup><tbody><tr><td style={{position:"sticky",left:0,zIndex:3,background:"white",verticalAlign:"top",padding:3,borderRight:"1px solid #9cabb9"}}>{boardPanel}</td><td colSpan={Math.max(1,arr.length)} style={{padding:0,verticalAlign:"top"}}><div style={{width:width-left,height:ty,overflow:"hidden"}}>
  <svg ref={svg} xmlns="http://www.w3.org/2000/svg" viewBox={"0 0 "+width+" "+height} style={{width:width+"px",marginLeft:-left+"px",maxWidth:"none",height:height+"px",display:"block",fontFamily:"Arial,sans-serif"}}>
@@ -832,7 +933,7 @@ function QuadriWorkspace({session}){
 
  const tile={display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:8,minHeight:110,flex:"1 1 125px",whiteSpace:"normal",fontSize:15,textAlign:"center"}
  const shortcuts={display:"flex",flexWrap:"wrap",gap:8,margin:"10px 0"}
- return <div className="qstudio"><div className="qtop"><b>⚡ QUADRI 220V</b><span>V22 · QUADRI PER CLIENTE</span></div>
+ return <div className="qstudio"><div className="qtop"><b>⚡ QUADRI 220V</b><span>V23 · SCHEMA COMPATTO</span></div>
  <QuadriAccess session={session} cloud={cloud} page={page}/>
  {page==="home"&&<div style={{display:"grid",gap:12,maxWidth:560,margin:"24px auto"}}><button className="qprimary" style={{...tile,minHeight:140,fontSize:21}} onClick={()=>newSheet()}><span style={{fontSize:34}}>＋</span>NUOVO QUADRO</button><button style={{...tile,minHeight:140,fontSize:21}} onClick={()=>{P("existing");Msg("")}}><span style={{fontSize:32}}>▤</span>QUADRI ESISTENTI</button></div>}
  {page==="existing"&&<><h3>QUADRI PER CLIENTE</h3><div className="qbar"><input style={{flex:"1 1 200px",minWidth:0}} placeholder="CERCA CLIENTE, CANTIERE O QUADRO" value={existingQuery} onChange={e=>EQ(upper(e.target.value))}/><button className="qprimary" onClick={()=>newSheet()}>+ NUOVO QUADRO</button></div>{!store.boards.length&&<p>Non ci sono ancora quadri salvati.</p>}{store.boards.length>0&&!visibleGroups.length&&<p>Nessun quadro corrisponde alla ricerca.</p>}{visibleGroups.map(g=><section key={g.key} style={{border:"1px solid #bdc9ce",borderRadius:10,margin:"14px 0",overflow:"hidden",background:"#f3f6f7"}}><div className="qbar" style={{padding:"12px",margin:0,background:"#e1e9ed",flexWrap:"wrap",alignItems:"center"}}><div style={{flex:"1 1 170px",minWidth:0}}><b style={{display:"block",fontSize:17,overflowWrap:"anywhere"}}>{g.cliente}</b><small>{g.boards.length} {g.boards.length===1?"quadro":"quadri"}{g.visible.length!==g.boards.length?" · "+g.visible.length+" trovati":""}</small></div>{g.key!=="unknown"&&<button className="qprimary" onClick={()=>newSheet(g)}>+ NUOVO QUADRO CLIENTE</button>}</div><div style={{display:"grid",gap:8,padding:10}}>{g.visible.map(b=><div key={b.id} className="qbar" style={{background:"white",padding:8,borderRadius:8,margin:0,flexWrap:"wrap"}}><button onClick={()=>open(b.id)} style={{flex:"1 1 200px",minWidth:0,textAlign:"left",whiteSpace:"normal",overflowWrap:"anywhere"}}>{upper(b.name)||"QUADRO DA COMPILARE"}<br/><small>{b.cantiere?upper(b.cantiere)+" · ":""}{b.rows} file × {b.cols} moduli · {(b.devices||[]).length} dispositivi</small><br/><small style={{color:"#225b76"}}>⚡ ALIMENTATO DA: {sourceLabel(b,store.boards)}</small></button><button onClick={()=>deleteBoard(b.id)}>Elimina</button></div>)}</div></section>)}<button onClick={home}>← Indietro</button></>}

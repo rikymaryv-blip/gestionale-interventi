@@ -418,10 +418,10 @@ const compactLines=(value,max=40,limit=2)=>{
  if(rest&&lines.length)lines[lines.length-1]=lines.at(-1).slice(0,max-1)+"…"
  return lines
 }
-function CompactSchema({board,boards,action}){
+function CompactSchema({board,boards,action,deviceOrder}){
  const [format,Format]=useState("A4"),[fit,Fit]=useState(true),svg=useRef(null)
  const {devices,nodes,sources,rows,rowH,labelX,width,height,x,y,invalid}=compactSchemaLayout(board,boards)
- const indices=new Map(devices.map((d,i)=>[d.id,i+1]))
+ const indices=new Map((deviceOrder||devices).map((d,i)=>[d.id,i+1]))
  const name=d=>upper(d.name||(d.id===board.mainId?"GENERALE QUADRO":d.type+" DA NOMINARE"))
  const specs=d=>[ABBR[d.type]||upper(d.type),poleLabel(d.poles),d.amp?(d.curve||"")+d.amp+" A":"",d.breaking?d.breaking+" kA":"",d.ma?d.ma+" mA":"",d.rcd?"TIPO "+d.rcd:"",d.cable?"LINEA "+upper(d.cable)+(/MM|MM²/i.test(d.cable)?"":" mm²"):""].filter(Boolean).join(" · ")
  function printCompact(){
@@ -495,7 +495,7 @@ function TechnicalTable({board,boards,onEdit,onCopy,onDetails,editor,boardPanel,
   <div className="qbar" style={{margin:"0 0 5px",gap:6}}><b style={{flex:1,fontSize:16}}>{editor?"DATI DISPOSITIVO":"SCHEMA UNIFILARE"}</b><button type="button" onClick={()=>View("full")}>FOGLIO COMPLETO</button></div>
   {editor?<div style={{background:"white",padding:10,borderRadius:6,border:"1px solid #b5c5d3"}}>
    <b>{editor.draft.name||"NUOVO DISPOSITIVO"}</b><div className="qfields" style={{margin:"8px 0",gap:8}}>{fields.filter(([k])=>k!=="AZIONI"&&editor.cells[k]!=null).map(([k])=><div key={k} style={{minWidth:0,gridColumn:["RICERCA ARTICOLO","RICERCA VIGI","FOTO PRODOTTO","FOTO VIGI","COMPATIBILITÀ MT/VIGI"].includes(k)?"1 / -1":undefined}}><label style={{fontSize:11,fontWeight:700,color:"#37506a",marginBottom:3,display:"block"}}>{k}</label>{editor.cells[k]}</div>)}</div>{editor.cells["AZIONI"]}
-  </div>:<><div style={{fontWeight:700,color:"#25496a",overflowWrap:"anywhere"}}>{upper(board.name)}</div><small>{[board.cliente,board.cantiere].filter(Boolean).join(" · ")}</small><CompactSchema key={board.id} board={board} boards={boards} action={action}/></>}
+  </div>:<><div style={{fontWeight:700,color:"#25496a",overflowWrap:"anywhere"}}>{upper(board.name)}</div><small>{[board.cliente,board.cantiere].filter(Boolean).join(" · ")}</small><CompactSchema key={board.id} board={board} boards={boards} action={action} deviceOrder={arr}/></>}
   {editor?.error&&<p role="alert" style={{color:"#a12c2c"}}>{editor.error}</p>}
   <details style={{marginTop:8,background:"white",borderRadius:5,padding:7,border:"1px solid #c1d1e0"}}><summary style={{cursor:"pointer",fontWeight:650}}>DATI QUADRO · {used}/{board.rows*board.cols} MODULI</summary><div style={{marginTop:6,maxWidth:520}}>{boardPanel}</div></details>
   <div className="qbar" style={{marginBottom:0}}><button className="qprimary" style={{flex:1,minHeight:44}} onClick={()=>editor?editor.save("add"):onAdd()}>＋ AGGIUNGI INTERRUTTORE</button><button style={{flex:1,minHeight:44,background:"#198754",color:"white"}} onClick={()=>editor?editor.save("finish"):onFinish()}>FINE QUADRO</button></div>

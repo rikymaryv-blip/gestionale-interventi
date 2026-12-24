@@ -37,7 +37,7 @@ function boardGroups(boards){
  for(const b of boards){const key=customerIdentity(b,boards)||"unknown",g=groups.get(key)||{key,cliente:customerName(b.cliente)||"CLIENTE NON ASSEGNATO",clienteId:key.startsWith("id:")?key.slice(3):"",boards:[]};if(g.cliente==="CLIENTE NON ASSEGNATO"&&b.cliente)g.cliente=customerName(b.cliente);g.boards.push(b);groups.set(key,g)}
  return [...groups.values()].sort((a,b)=>a.cliente.localeCompare(b.cliente,"it"))
 }
-function sourceLabel(b,boards){const f=boardSource(b);if(f==="rete")return "ENEL";if(String(f).startsWith("board:")){const source=boards.find(a=>a.id===f.slice(6));return source?boardLabel(source):"QUADRO DI ORIGINE NON DISPONIBILE"}return "DA DEFINIRE"}
+function sourceLabel(b,boards){const f=boardSource(b);if(f==="rete")return "ENEL";if(String(f).startsWith("board:")){const source=boards.find(a=>a.id===f.slice(6));return source?upper(source.name||"QUADRO A MONTE"):"QUADRO A MONTE NON DISPONIBILE"}return "DA DEFINIRE"}
 function dependentBoards(boards,id){return boards.filter(b=>b.id!==id&&(boardSource(b)==="board:"+id||(b.devices||[]).some(d=>d.feed==="board:"+id)))}
 const poleCount=p=>p==="1P+N"?2:Number(p)||2
 const poleLabel=p=>(p==="1P+N"||p==="3P+N")?p:p?p+"P":""
@@ -419,9 +419,9 @@ function compactSchemaLayout(board,boards){
  const rowH=54
  let maxDepth=0,invalid=0
  function sourceInfo(f){
-  if(f==="rete")return {label:"ALIMENTAZIONE ENEL",valid:true}
-  if(String(f).startsWith("board:")){const b=(boards||[]).find(a=>"board:"+a.id===f);return b&&b.id!==board.id?{label:"DA QUADRO: "+boardLabel(b),valid:sameCustomer(b,board,boards)}:{label:"QUADRO A MONTE NON DISPONIBILE",valid:false}}
-  return {label:"ALIMENTAZIONE DA DEFINIRE",valid:false}
+  if(f==="rete")return {label:"DA ENEL",valid:true}
+  if(String(f).startsWith("board:")){const b=(boards||[]).find(a=>"board:"+a.id===f);return b&&b.id!==board.id?{label:"DA: "+upper(b.name||"QUADRO A MONTE"),valid:sameCustomer(b,board,boards)}:{label:"QUADRO A MONTE NON DISPONIBILE",valid:false}}
+  return {label:"ARRIVO DA DEFINIRE",valid:false}
  }
  function visit(d,depth,valid){
   if(seen.has(d.id))return null
@@ -446,30 +446,173 @@ const compactLines=(value,max=40,limit=2)=>{
  if(rest&&lines.length)lines[lines.length-1]=lines.at(-1).slice(0,max-1)+"…"
  return lines
 }
+
+// Tavole tecniche indipendenti dalla vista a schermo. Ogni dispositivo è disegnato
+// una sola volta: le distribuzioni successive riportano riferimenti alla tavola a monte.
+function technicalPrintPlan(board,boards,format,deviceOrder){
+ const {devices,sources,invalid}=compactSchemaLayout(board,boards),slots=format==="A3"?10:7
+ const ref=new Map((deviceOrder||devices).map((d,i)=>[d.id,"Q"+(i+1)])),groups=[]
+ const designation=id=>ref.get(id)||"Q?"
+ function downstream(n){
+  if(!n.children.length)return
+  groups.push({source:{label:"DA "+designation(n.d.id)+" · "+upper(n.d.name||n.d.type),valid:n.valid,parentId:n.d.id},incoming:null,branches:n.children,parentId:n.d.id})
+  n.children.forEach(downstream)
+ }
+ for(const source of sources){
+  const first=source.children[0]
+  if(source.children.length===1&&first.children.length){
+   groups.push({source,incoming:first,branches:first.children,parentId:first.d.id})
+   first.children.forEach(downstream)
+  }else{
+   groups.push({source,incoming:null,branches:source.children,parentId:null})
+   source.children.forEach(downstream)
+  }
+ }
+ if(!groups.length)groups.push({source:{label:"ARRIVO DA DEFINIRE",valid:false},incoming:null,branches:[],parentId:null})
+ const pages=[],devicePage=new Map(),outputPage=new Map()
+ for(const [gi,g] of groups.entries()){
+  const firstPage=pages.length+1,groupPages=[]
+  if(g.parentId)outputPage.set(g.parentId,firstPage)
+  let offset=0
+  do{
+   const first=groupPages.length===0,incoming=first?g.incoming:null,capacity=slots-(incoming?1:0),branches=g.branches.slice(offset,offset+capacity),num=pages.length+1
+   const page={num,group:gi+1,source:g.source,incoming,branches,parentId:g.parentId,firstPage,previous:first?null:num-1,next:null,valid:g.source.valid}
+   if(groupPages.length)groupPages[groupPages.length-1].next=num
+   groupPages.push(page);pages.push(page);if(incoming)devicePage.set(incoming.d.id,num);for(const n of branches)devicePage.set(n.d.id,num)
+   offset+=branches.length
+  }while(offset<g.branches.length)
+ }
+ return {pages,ref,devicePage,outputPage,invalid,slots,devices}
+}
+function technicalWrap(value,max){
+ const words=String(value??"").trim().replace(/\s+/g," ").split(" ").filter(Boolean),out=[];let line=""
+ for(let word of words){
+  if(line&&(line+" "+word).length>max){out.push(line);line=""}
+  while(word.length>max){out.push(word.slice(0,max));word=word.slice(max)}
+  if(word)line=line?line+" "+word:word
+ }
+ if(line)out.push(line);return out.length?out:["—"]
+}
+function TechnicalText({value,x,y,w,h,size=2.8,bold=false,align="center",color="#111"}){
+ const raw=String(value??"").trim()||"—";let font=size,lines=[],limit=1
+ for(;font>=2.15;font-=.15){const max=Math.max(2,Math.floor((w-1.6)/(font*.60)));lines=technicalWrap(raw,max);limit=Math.max(1,Math.floor((h-.7)/(font*1.14)));if(lines.length<=limit)break}
+ font=Math.max(2.15,font)
+ if(lines.length>limit){lines=lines.slice(0,limit);lines[limit-1]=lines[limit-1].replace(/.$/,"")+"…"}
+ const anchor=align==="left"?"start":align==="right"?"end":"middle",tx=align==="left"?x+.8:align==="right"?x+w-.8:x+w/2,ty=y+h/2-(lines.length-1)*font*.57
+ return <g fill={color} stroke="none" fontSize={font} fontWeight={bold?700:400} textAnchor={anchor}><title>{raw}</title>{lines.map((l,i)=><text key={i} x={tx} y={ty+i*font*1.14} dominantBaseline="central">{l}</text>)}</g>
+}
+const printUnit=(v,u)=>v===undefined||v===null||String(v).trim()===""?"":String(v).toLowerCase().endsWith(u.toLowerCase())?String(v):String(v)+" "+u
+const sheetNo=n=>String(n).padStart(2,"0")
+function TechnicalSheet({board,format,page,plan,date,meta}){
+ const big=format==="A3",W=big?404:281,H=big?281:194,startX=4,labelW=35,tableX=startX+labelW
+ const all=[...(page.incoming?[page.incoming]:[]),...page.branches],colW=Math.min(56,(W-4-tableX)/Math.max(all.length,1)),endX=tableX+colW*Math.max(all.length,1)
+ const cx=i=>tableX+colW*(i+.5),mainY=big?48:32,busY=big?73:49,branchY=big?100:67,scale=big?0.43:0.36,lead=25*scale,tableTop=big?138:94,terminalY=tableTop-9,cartTop=H-29,tableBottom=H-37
+ const qn=n=>plan.ref.get(n.d.id)||"Q?",firstIndex=page.incoming?1:0,finishX=page.branches.length?cx(all.length-1):cx(0)
+ const sourceFrom=page.previous?("CONTINUA DA TAV. "+sheetNo(page.previous)):page.source.parentId?("DA "+plan.ref.get(page.source.parentId)+" · TAV. "+sheetNo(plan.devicePage.get(page.source.parentId)||1)):page.source.label
+ const srcLabel=page.previous&&page.parentId?("CONT. "+plan.ref.get(page.parentId)+" · DA TAV. "+sheetNo(page.previous)):sourceFrom
+ const busLabel=page.parentId?"DISTRIBUZIONE "+plan.ref.get(page.parentId):"DISTRIBUZIONE ARRIVO"
+ const lineColor="#111",dash=page.valid?undefined:"2 1.4",font=big?3.05:2.7
+ const fields=[
+  ["RIF.",5,n=>qn(n)],
+  ["DESCRIZIONE",12,n=>upper(n.d.name||n.d.type)],
+  ["TIPO / POLI",8,n=>[ABBR[n.d.type]||n.d.type,poleLabel(n.d.poles)].filter(Boolean).join(" · ")],
+  ["In / CURVA",6,n=>[printUnit(n.d.amp,"A"),n.d.curve?"CURVA "+n.d.curve:""].filter(Boolean).join(" · ")],
+  ["POTERE INT.",6,n=>printUnit(n.d.breaking,"kA")],
+  ["IΔn / TIPO",7,n=>[printUnit(n.d.ma,"mA"),n.d.rcd?"TIPO "+n.d.rcd:""].filter(Boolean).join(" · ")],
+  ["LINEA (mm²)",8,n=>upper(n.d.cable||"")],
+  ["MARCA / SERIE",8,n=>[n.d.producer,n.d.series].filter(Boolean).join(" · ")],
+  ["ARTICOLO / MT",9,n=>upper(n.d.model||"")],
+  ["VIGI / In",8,n=>[n.d.vigiModel,printUnit(n.d.vigiAmp,"A")].filter(Boolean).join(" · ")],
+  ["MODULI DIN",5,n=>n.d.w]
+ ],weightSum=fields.reduce((n,f)=>n+f[1],0)
+ let rowY=tableTop
+ const rowData=fields.map(f=>{const h=f[1]*(tableBottom-tableTop)/weightSum,o={f,y:rowY,h};rowY+=h;return o})
+ const cartLeft=W*.40,cartMid=W*.76,cartGrid=cartTop+12,boxData=board.enclosure||{}
+ const aux=all.some(n=>!["Magnetotermico","Magnetotermico differenziale",COMPOSITE,"Differenziale","Sezionatore","Portafusibile"].includes(n.d.type))
+ return <svg data-tavola={page.num} xmlns="http://www.w3.org/2000/svg" viewBox={"0 0 "+W+" "+H} role="img" aria-label={"Tavola "+page.num+" schema elettrico"} fontFamily="Arial, Helvetica, sans-serif" style={{width:"100%",height:"auto",display:"block",background:"white"}}>
+  <rect x="0" y="0" width={W} height={H} fill="white"/><rect x="2" y="2" width={W-4} height={H-4} fill="none" stroke="#111" strokeWidth=".42"/>
+  <TechnicalText value={"SCHEMA UNIFILARE · "+upper(board.name||"QUADRO")} x={4} y={4} w={W-8} h={8} size={big?4.7:4} bold align="left"/>
+  <path d={"M4 13 H"+(W-4)} stroke="#111" strokeWidth=".35"/>
+  <TechnicalText value={srcLabel} x={4} y={14} w={W*.58-4} h={8} size={big?3.7:3.1} bold align="left"/>
+  {(meta.project||page.next)&&<TechnicalText value={meta.project?"RIF. "+meta.project:"SEGUE TAV. "+sheetNo(page.next)} x={W*.58} y={14} w={W*.42-4} h={8} size={big?3.2:2.8} align="right" bold/>}
+  {!all.length?<TechnicalText value="QUADRO DA COMPILARE" x={4} y={35} w={W-8} h={30} size={4} bold/>:<g>
+   {page.incoming?<g>
+    <path d={"M"+cx(0)+" "+(mainY-lead-7)+" V"+(mainY-lead)} stroke={lineColor} strokeWidth=".38" strokeDasharray={dash} fill="none"/><circle cx={cx(0)} cy={mainY-lead-7} r="1" stroke="#111" strokeWidth=".35" fill="white"/>
+    <g transform={"translate("+cx(0)+" "+mainY+") scale("+scale+")"}><SchemaSymbol type={page.incoming.d.type} x={0} y={0}/></g>
+    <text x={cx(0)+6.5} y={mainY+1} fontSize={font} fontWeight="bold">{qn(page.incoming)}</text>
+    <path d={"M"+cx(0)+" "+(mainY+lead)+" V"+busY+" H"+(page.next?W-10:finishX)} fill="none" stroke={lineColor} strokeWidth=".52" strokeDasharray={dash}/>
+   </g>:<g stroke={lineColor} strokeWidth=".46" fill="none" strokeDasharray={dash}>
+    <path d={"M12 "+busY+" H"+(page.next?W-10:finishX)}/><path d={"M12 "+(busY-1.4)+" L15 "+busY+" L12 "+(busY+1.4)} strokeDasharray="none"/>
+   </g>}
+   <text x={page.incoming?cx(0)+3:15} y={busY-3} fontSize={font} fontWeight="bold">{!page.valid?"ARRIVO DA VERIFICARE":busLabel}</text>
+   {page.next&&<g><path d={"M"+(W-13)+" "+(busY-1.6)+" L"+(W-10)+" "+busY+" L"+(W-13)+" "+(busY+1.6)} stroke="#111" strokeWidth=".4" fill="none"/><text x={W-7} y={busY-3} textAnchor="end" fontSize={font} fontWeight="bold">→ TAV. {sheetNo(page.next)}</text></g>}
+   {page.branches.map((n,j)=>{const xx=cx(j+firstIndex),follow=plan.outputPage.get(n.d.id),isAux=!["Magnetotermico","Magnetotermico differenziale",COMPOSITE,"Differenziale","Sezionatore","Portafusibile"].includes(n.d.type);return <g key={n.d.id}>
+    <path d={"M"+xx+" "+busY+" V"+(branchY-lead)} stroke="#111" strokeWidth=".36" strokeDasharray={n.valid?undefined:"2 1.4"} fill="none"/><circle cx={xx} cy={busY} r=".85" fill="#111"/>
+    <g transform={"translate("+xx+" "+branchY+") scale("+scale+")"}><SchemaSymbol type={n.d.type} x={0} y={0}/></g>
+    <text x={xx+6.5} y={branchY+1} fontSize={font} fontWeight="bold">{qn(n)}</text>
+    <path d={"M"+xx+" "+(branchY+lead)+" V"+(terminalY-1)} stroke="#111" strokeWidth=".35" fill="none" strokeDasharray={isAux?"1.2 1":undefined}/>
+    {follow?<path d={"M"+(xx-1.5)+" "+(terminalY-3.5)+" L"+xx+" "+(terminalY-.5)+" L"+(xx+1.5)+" "+(terminalY-3.5)} fill="none" stroke="#111" strokeWidth=".4"/>:<rect x={xx-1} y={terminalY-2} width="2" height="2" fill="white" stroke="#111" strokeWidth=".35"/>}
+    <TechnicalText value={follow?"A TAV. "+sheetNo(follow):isAux?"FUNZIONE":"PARTENZA"} x={xx-colW/2} y={terminalY+1} w={colW} h={7} size={big?2.8:2.5} bold/>
+   </g>})}
+  </g>}
+  <g stroke="#111" strokeWidth=".27" fill="none">
+   {rowData.map(({f,y,h},i)=><g key={f[0]}>
+    <rect x={startX} y={y} width={endX-startX} height={h} fill={i===0?"#f1f1f1":"white"}/>
+    <path d={"M"+tableX+" "+y+" V"+(y+h)}/>
+    <TechnicalText value={f[0]} x={startX} y={y} w={labelW} h={h} size={font} bold align="left"/>
+    {all.map((n,j)=><g key={n.d.id}><path d={"M"+(tableX+colW*j)+" "+y+" V"+(y+h)}/><TechnicalText value={f[2](n)} x={tableX+colW*j} y={y} w={colW} h={h} size={font} bold={i<2}/></g>)}
+   </g>)}
+  </g>
+  <TechnicalText value={"— DATO NON REGISTRATO · … CONSULTARE LA SCHEDA DISPOSITIVO"+(aux?" · AUSILIARI: COLLEGAMENTI REALI DA VERIFICARE":"")+(page.valid?"":" · ARRIVO NON VALIDATO")} x={4} y={tableBottom+.5} w={W-8} h={6} size={big?2.7:2.3} align="left"/>
+  <g stroke="#111" strokeWidth=".35" fill="none"><rect x="4" y={cartTop} width={W-8} height={H-cartTop-4}/><path d={"M"+cartLeft+" "+cartTop+" V"+(H-4)+" M"+cartMid+" "+cartTop+" V"+(H-4)+" M4 "+cartGrid+" H"+(W-4)}/></g>
+  <TechnicalText value={"CLIENTE: "+upper(board.cliente||"DA DEFINIRE")} x={5} y={cartTop+.5} w={cartLeft-6} h={6} size={big?3.1:2.7} bold align="left"/>
+  <TechnicalText value={"CANTIERE: "+upper(board.cantiere||"DA DEFINIRE")} x={5} y={cartTop+6.5} w={cartLeft-6} h={5} size={big?3:2.6} align="left"/>
+  <TechnicalText value={[upper(boxData.make||""),upper(boxData.code||""),upper(boxData.ip||""),boxData.voltage,boxData.current,board.rows+"×"+board.cols+" MODULI"].filter(Boolean).join(" · ")} x={5} y={cartGrid+.5} w={cartLeft-6} h={H-4-cartGrid-1} size={big?3:2.6} align="left"/>
+  <TechnicalText value={"QUADRO: "+upper(board.name||"DA DEFINIRE")} x={cartLeft+.6} y={cartTop+.5} w={cartMid-cartLeft-1.2} h={11} size={big?3.5:3} bold align="left"/>
+  <TechnicalText value="BOZZA TECNICA · DA VERIFICARE" x={cartLeft+.6} y={cartGrid+.5} w={cartMid-cartLeft-1.2} h={H-4-cartGrid-1} size={big?3.1:2.7} bold align="left"/>
+  <TechnicalText value={"TAVOLA "+sheetNo(page.num)+" / "+sheetNo(plan.pages.length)} x={cartMid+.5} y={cartTop+.5} w={W-cartMid-5} h={6.5} size={big?3.7:3.2} bold/>
+  <TechnicalText value={format+" · "+date} x={cartMid+.5} y={cartTop+7} w={W-cartMid-5} h={4.5} size={big?3:2.6}/>
+  <TechnicalText value={["REV. "+(meta.revision||"—"),"REDATTO DA "+(meta.author||"—")].join(" · ")} x={cartMid+.5} y={cartGrid+.5} w={W-cartMid-5} h={H-4-cartGrid-1} size={big?2.8:2.4}/>
+ </svg>
+}
+function TechnicalPrintLauncher({board,boards,deviceOrder,disabled=false}){
+ const [show,Show]=useState(false),[format,Format]=useState("A3"),[meta,Meta]=useState({project:"",revision:"",author:""}),pagesRef=useRef(null)
+ const plan=show?technicalPrintPlan(board,boards,format,deviceOrder):null,date=new Date().toLocaleDateString("it-IT")
+ useEffect(()=>{if(!show)return;const close=e=>{if(e.key==="Escape")Show(false)};window.addEventListener("keydown",close);return()=>window.removeEventListener("keydown",close)},[show])
+ function print(){
+  if(disabled||!pagesRef.current)return
+  const svgs=[...pagesRef.current.querySelectorAll("svg[data-tavola]")];if(!svgs.length)return
+  const frame=document.createElement("iframe");frame.style.cssText="position:fixed;left:-10000px;top:0;width:1px;height:1px;border:0";document.body.appendChild(frame)
+  const doc=frame.contentDocument,win=frame.contentWindow;if(!doc||!win){frame.remove();return}
+  const W=format==="A3"?404:281,H=format==="A3"?281:194,st=doc.createElement("style")
+  st.textContent="@page{size:"+format+" landscape;margin:7mm}html,body{margin:0;padding:0;background:white}body{color:black}.tavola{width:"+W+"mm;height:"+H+"mm;margin:0 auto;overflow:hidden;break-after:page;page-break-after:always}.tavola:last-child{break-after:auto;page-break-after:auto}.tavola svg{display:block;width:100%;height:100%}"
+  doc.head.appendChild(st);doc.title=board.name+" - Tavole schema unifilare"
+  for(const svg of svgs){const sheet=doc.createElement("div");sheet.className="tavola";const copy=doc.importNode(svg,true);copy.removeAttribute("style");sheet.appendChild(copy);doc.body.appendChild(sheet)}
+  win.addEventListener("afterprint",()=>frame.remove(),{once:true});win.focus();win.print()
+ }
+ return <><button type="button" className="qprimary" disabled={disabled} title={disabled?"Salva il dispositivo prima di stampare":undefined} onClick={()=>Show(true)}>TAVOLA / STAMPA</button>
+ {show&&<div role="dialog" aria-modal="true" aria-label="Anteprima tavole tecniche" style={{position:"fixed",inset:0,zIndex:3000,display:"flex",flexDirection:"column",background:"#dbe1e6",padding:8,overflow:"hidden"}}>
+  <div className="qbar" style={{position:"relative",background:"white",margin:0,padding:10,borderRadius:6,boxShadow:"0 1px 5px #0002",flexShrink:0}}><b style={{flex:1,minWidth:160}}>TAVOLE TECNICHE UNIFILARI</b>
+   <select aria-label="Formato tavola" value={format} onChange={e=>Format(e.target.value)}><option value="A3">A3 ORIZZONTALE</option><option value="A4">A4 ORIZZONTALE</option></select>
+   <small>{plan.pages.length} {plan.pages.length===1?"tavola":"tavole"}</small><button className="qprimary" onClick={print}>STAMPA / PDF</button><button type="button" onClick={()=>Show(false)}>CHIUDI ✕</button>
+  </div>
+  <div className="qbar" style={{margin:"6px 0 0",padding:"7px 10px",background:"white",borderRadius:6,flexShrink:0}}>
+   {[[ "project","RIFERIMENTO PROGETTO"],["revision","REVISIONE"],["author","REDATTO DA"]].map(([key,label])=><label key={key} style={{display:"grid",gap:3,flex:key==="revision"?"0 1 115px":"1 1 180px",fontSize:11,fontWeight:700}}>{label}<input value={meta[key]} aria-label={label} onChange={e=>Meta(v=>({...v,[key]:upper(e.target.value)}))} placeholder="FACOLTATIVO"/></label>)}
+  </div>
+  {plan.invalid>0&&<div role="alert" style={{background:"#fff0d6",color:"#855200",padding:8,fontSize:12,flexShrink:0}}>{plan.invalid} dispositivi con alimentazione da verificare. Tavole in bozza.</div>}
+  <div ref={pagesRef} style={{flex:1,minHeight:0,overflow:"auto",padding:"12px 0"}}>
+   {plan.pages.map(p=><div key={p.num} style={{width:"100%",maxWidth:1250,minWidth:680,margin:"0 auto 16px",background:"white",boxShadow:"0 2px 6px #0003"}}><TechnicalSheet board={board} format={format} page={p} plan={plan} date={date} meta={meta}/></div>)}
+  </div>
+ </div>}</>
+}
+
 function CompactSchema({board,boards,action,deviceOrder,selectedId="",draft=false}){
- const [format,Format]=useState("A4"),[fit,Fit]=useState(true),svg=useRef(null),diagramScroll=useRef(null)
+ const [fit,Fit]=useState(true),svg=useRef(null),diagramScroll=useRef(null)
  const {devices,nodes,sources,rows,rowH,labelX,width,height,x,y,invalid}=compactSchemaLayout(board,boards)
  const indices=new Map((deviceOrder||devices).map((d,i)=>[d.id,i+1]))
  useLayoutEffect(()=>{const box=diagramScroll.current,row=box?.querySelector('[data-current="true"]');if(!box||!row)return;const b=box.getBoundingClientRect(),r=row.getBoundingClientRect();if(r.top<b.top+4)box.scrollTop+=r.top-b.top-8;else if(r.bottom>b.bottom-4)box.scrollTop+=r.bottom-b.bottom+8},[selectedId,fit])
  const name=d=>upper(d.name||(d.id===board.mainId?"GENERALE QUADRO":d.type+" DA NOMINARE"))
  const specs=d=>[ABBR[d.type]||upper(d.type),poleLabel(d.poles),d.amp?(d.curve||"")+d.amp+" A":"",d.breaking?d.breaking+" kA":"",d.ma?d.ma+" mA":"",d.rcd?"TIPO "+d.rcd:"",d.cable?"LINEA "+upper(d.cable)+(/MM|MM²/i.test(d.cable)?"":" mm²"):""].filter(Boolean).join(" · ")
- function printCompact(){
-  if(!svg.current||draft)return
-  const f=document.createElement("iframe");f.style.cssText="position:fixed;left:-10000px;top:0;width:1px;height:1px;border:0";document.body.appendChild(f)
-  const doc=f.contentDocument,win=f.contentWindow;if(!doc||!win){f.remove();return}
-  doc.title=board.name+" - Schema unifilare compatto"
-  const style=doc.createElement("style");style.textContent="@page{size:"+format+" portrait;margin:8mm}html,body{margin:0;color:#17202a;font:11px Arial,sans-serif}.page{break-after:page;page-break-after:always}.page:last-child{break-after:auto;page-break-after:auto}.head{font-size:15px;font-weight:bold;margin:0 0 4mm}.sub{font-size:11px;font-weight:normal;display:block;margin-top:2mm}.foot{margin-top:3mm;border-top:1px solid #bbb;padding-top:2mm;font-size:10px}svg{display:block;width:100%;height:auto;max-height:"+(format==="A3"?"365":"239")+"mm}";doc.head.appendChild(style)
-  const perPage=format==="A3"?20:13,total=Math.max(1,Math.ceil(rows.length/perPage)),count=Math.max(rows.length,2)
-  for(let i=0;i<total;i++){
-   const page=doc.createElement("div");page.className="page"
-   const head=doc.createElement("div");head.className="head";head.textContent=upper(board.name)+" — SCHEMA UNIFILARE"
-   const sub=doc.createElement("span");sub.className="sub";sub.textContent=[board.cliente,board.cantiere].filter(Boolean).map(upper).join(" · ");head.appendChild(sub);page.appendChild(head)
-   const start=i*perPage*rowH,end=Math.min(count,(i+1)*perPage)*rowH,copy=doc.importNode(svg.current,true)
-   copy.removeAttribute("style");copy.setAttribute("viewBox","0 "+start+" "+width+" "+(end-start));copy.setAttribute("preserveAspectRatio","xMinYMin meet");page.appendChild(copy)
-   const foot=doc.createElement("div");foot.className="foot";foot.textContent="BOZZA TECNICA DA VERIFICARE · Pagina "+(i+1)+"/"+total+(total>1?" · Le linee al bordo continuano nella tavola adiacente.":"")+(invalid?" · Alimentazioni da verificare: "+invalid:"");page.appendChild(foot);doc.body.appendChild(page)
-  }
-  win.addEventListener("afterprint",()=>f.remove(),{once:true});win.focus();win.print()
- }
  const wire=(children,busX,startX,startY,valid,source=false)=>{
   if(!children.length)return null
   const stroke=valid?"#17202a":"#a15b00",last=y(children.at(-1))
@@ -480,7 +623,7 @@ function CompactSchema({board,boards,action,deviceOrder,selectedId="",draft=fals
   </g>
  }
  return <div>
-  <div className="qbar" style={{margin:"4px 0 8px",gap:6}}><span style={{fontWeight:650,color:"#25496a"}}>{devices.length} DISPOSITIVI</span><button type="button" aria-pressed={fit} onClick={()=>Fit(v=>!v)}>{fit?"100%":"ADATTA"}</button><select aria-label="Formato stampa compatta" value={format} onChange={e=>Format(e.target.value)}><option>A4</option><option>A3</option></select><button className="qprimary" type="button" disabled={draft} title={draft?"Salva il dispositivo prima di stampare":undefined} onClick={printCompact}>STAMPA / PDF</button></div>
+  <div className="qbar" style={{margin:"4px 0 8px",gap:6}}><span style={{fontWeight:650,color:"#25496a"}}>{devices.length} DISPOSITIVI</span><button type="button" aria-pressed={fit} onClick={()=>Fit(v=>!v)}>{fit?"100%":"ADATTA"}</button><TechnicalPrintLauncher board={board} boards={boards} deviceOrder={deviceOrder} disabled={draft}/></div>
   {draft&&<div style={{fontSize:11,color:"#815700",margin:"0 0 5px",fontWeight:650}}>ANTEPRIMA MODIFICHE NON SALVATE</div>}
   {invalid>0&&<p role="alert" style={{padding:7,margin:"4px 0 8px",background:"#fff0d6",color:"#855200",borderRadius:5,fontSize:12}}>{invalid} dispositivi con alimentazione da verificare.</p>}
   <div className="qdiagram-scroll" ref={diagramScroll} style={{overflow:"auto",background:"white",border:"1px solid #b5c5d3",borderRadius:6}}>
@@ -505,7 +648,7 @@ function CompactSchema({board,boards,action,deviceOrder,selectedId="",draft=fals
 }
 
 function TechnicalTable({board,boards,onEdit,onCopy,onDetails,editor,boardPanel,onAdd,onFinish}){
- const [format,Format]=useState("A3"),[view,View]=useState("compact"),svg=useRef(null),press=useRef(null),blocked=useRef(0)
+ const [view,View]=useState("compact"),svg=useRef(null),press=useRef(null),blocked=useRef(0)
  const scroller=useRef(null),draftId=editor?(editor.draft.id||editor.draft._key):null,live=editor?{...editor.draft,id:draftId}:null,list=ordered(board.devices||[]).map(d=>d.id===draftId?live:d);if(live&&!list.some(d=>d.id===draftId))list.push(live);const by=new Map(list.map(d=>[d.id,d])),arr=[],depth={},seen=new Set()
  function visit(d,level){if(seen.has(d.id))return;seen.add(d.id);arr.push(d);depth[d.id]=level;list.filter(a=>a.feed===d.id).forEach(a=>visit(a,level+1))}
  list.filter(d=>!by.has(d.feed)).forEach(d=>visit(d,0));list.filter(d=>!seen.has(d.id)).forEach(d=>visit(d,0))
@@ -520,7 +663,7 @@ function TechnicalTable({board,boards,onEdit,onCopy,onDetails,editor,boardPanel,
  useEffect(()=>{window.addEventListener("pointerup",cancel);window.addEventListener("pointercancel",cancel);window.addEventListener("blur",cancel);return()=>{cancel();window.removeEventListener("pointerup",cancel);window.removeEventListener("pointercancel",cancel);window.removeEventListener("blur",cancel)}},[])
  const action=d=>({onPointerDown:e=>{if(e.button!==0)return;cancel();press.current={x:e.clientX,y:e.clientY,timer:setTimeout(()=>{cancel();blocked.current=Date.now()+1500;onCopy(d)},4000)}},onPointerMove:e=>{if(press.current&&Math.hypot(e.clientX-press.current.x,e.clientY-press.current.y)>10)cancel()},onPointerUp:cancel,onPointerCancel:cancel,onContextMenu:e=>e.preventDefault(),onClick:()=>{if(Date.now()>blocked.current)onEdit(d)},style:{cursor:"pointer",userSelect:"none",WebkitTouchCallout:"none"},role:"button",tabIndex:0,onKeyDown:e=>{if(e.key==="Enter")onEdit(d)}})
  useLayoutEffect(()=>{if(scroller.current&&draftId){const i=arr.findIndex(d=>d.id===draftId);if(i>=0)scroller.current.scrollLeft=i*col}},[editor?.draft._key]);
- function print(){if(!svg.current||editor)return;const f=document.createElement("iframe");f.style.cssText="position:fixed;left:-10000px;top:0;width:1px;height:1px;border:0";document.body.appendChild(f);const doc=f.contentDocument;if(!doc){f.remove();return}const st=doc.createElement("style");st.textContent="@page{size:"+format+" landscape;margin:8mm}body{margin:0}svg{width:100%;height:auto;max-height:"+(format==="A3"?"275":"188")+"mm}";doc.head.appendChild(st);const copy=doc.importNode(svg.current,true);copy.removeAttribute("style");doc.body.appendChild(copy);f.contentWindow.addEventListener("afterprint",()=>f.remove(),{once:true});f.contentWindow.focus();f.contentWindow.print()}
+
  if(view==="compact")return <section style={{background:"#eef3f8",padding:10,borderRadius:10,margin:"10px 0"}}>
   <div className="qbar" style={{margin:"0 0 8px",gap:6}}><b style={{flex:1,fontSize:16}}>SCHEMA UNIFILARE E DATI DISPOSITIVO</b><button type="button" onClick={()=>View("full")}>FOGLIO COMPLETO</button></div>
   <div className="qsplit">
@@ -545,7 +688,7 @@ function TechnicalTable({board,boards,onEdit,onCopy,onDetails,editor,boardPanel,
   </div>
  </section>
  return <section style={{background:"#eef3f8",padding:10,borderRadius:10,margin:"10px 0"}}>
- <div className="qbar"><b style={{flex:1}}>FOGLIO COMPLETO · {arr.length} DISPOSITIVI</b><button type="button" onClick={()=>View("compact")}>SCHEMA COMPATTO</button><select value={format} onChange={e=>Format(e.target.value)}><option>A3</option><option>A4</option></select><button disabled={!!editor} onClick={print}>STAMPA / PDF</button></div>
+ <div className="qbar"><b style={{flex:1}}>FOGLIO COMPLETO · {arr.length} DISPOSITIVI</b><button type="button" onClick={()=>View("compact")}>SCHEMA COMPATTO</button><TechnicalPrintLauncher board={board} boards={boards} deviceOrder={arr} disabled={!!editor}/></div>
  <small>Tocca per modificare · usa COPIA nella riga AZIONI per duplicare</small>
  <div ref={scroller} style={{overflowX:"auto",maxWidth:"100%",background:"white",border:"1px solid #bac9d6",borderRadius:6,marginTop:8}}><table style={{borderCollapse:"separate",borderSpacing:0,tableLayout:"fixed",width,minWidth:width,fontSize:12,color:"#17202a"}}><colgroup><col style={{width:left}}/>{Array.from({length:Math.max(1,arr.length)},(_,i)=><col key={i} style={{width:col}}/>)}</colgroup><tbody><tr><td style={{position:"sticky",left:0,zIndex:3,background:"white",verticalAlign:"top",padding:3,borderRight:"1px solid #9cabb9"}}>{boardPanel}</td><td colSpan={Math.max(1,arr.length)} style={{padding:0,verticalAlign:"top"}}><div style={{width:width-left,height:ty,overflow:"hidden"}}>
  <svg ref={svg} xmlns="http://www.w3.org/2000/svg" viewBox={"0 0 "+width+" "+height} style={{width:width+"px",marginLeft:-left+"px",maxWidth:"none",height:height+"px",display:"block",fontFamily:"Arial,sans-serif"}}>
@@ -849,7 +992,7 @@ function QuadriWorkspace({session}){
  function backToBoards(){if(guided&&!window.confirm("Uscire senza salvare la colonna in compilazione?"))return;reset();EQ("");P("existing");T("front")}
  function create(){if(!newName.trim()||!clientName.trim()){Msg("INSERISCI NOME QUADRO E CLIENTE");return}if(!clientId&&matchingClientIds.length>1){Msg("CI SONO PIÙ CLIENTI CON QUESTO NOME: APRI IL GRUPPO CORRETTO DAI QUADRI ESISTENTI.");return}if(!effectiveFeed||(effectiveFeed!=="rete"&&!newCandidates.some(b=>"board:"+b.id===effectiveFeed))){Msg("SCEGLI DA DOVE È ALIMENTATO IL NUOVO QUADRO");return}const b={...empty(upper(newName.trim()),rows,cols),cliente:customerName(clientName),clienteId:effectiveClientId,cantiere:upper(siteName.trim()),brand:upper(brand),inProgress:true,initialFeed:effectiveFeed};U([]);reset();CI(effectiveClientId);setStore(s=>({...s,boards:[...s.boards,b],id:b.id}));T("schema");P("board");Guided({_key:uid(),type:"Sezionatore",producer:b.brand,feed:effectiveFeed,name:"",poles:"",model:"",w:"",cable:""})}
  function open(id){U([]);setStore(s=>({...s,id}));reset();CI(store.boards.find(b=>b.id===id)?.clienteId||"");T("schema");P("board")}
- function newSheet(group=null){reset();NN("");CN(group?.cliente||"");CI(group?.clienteId||"");SN("");Brand("");NewFeed("");R(3);C(18);CreateFromList(page==="existing");P("create")}
+ function newSheet(group=null){if(guided&&!window.confirm("Uscire senza salvare il dispositivo in compilazione?"))return;reset();NN("");CN(group?.cliente||"");CI(group?.clienteId||"");SN(group?.cantiere||"");Brand(group?.brand||"");NewFeed("");R(3);C(18);CreateFromList(page==="existing"||page==="board");P("create")}
  function changeNewClient(value){const v=upper(value),ids=[...new Set([...clients.map(c=>({cliente:c.nome,clienteId:c.id})),...store.boards].filter(b=>customerName(b.cliente)===customerName(v)&&b.clienteId).map(b=>String(b.clienteId)))];CN(v);CI(ids.length===1?ids[0]:"");SN("");NewFeed("");Msg("")}
  function deleteBoard(id){const linked=dependentBoards(store.boards,id);if(linked.length){Msg("QUADRO UTILIZZATO COME ALIMENTAZIONE. Modifica prima il collegamento di: "+linked.map(boardLabel).join(", "));return}if(!confirm("Eliminare questo quadro? Gli interruttori configurati resteranno in archivio."))return;setStore(s=>({...s,archive:combinedArchive(s),boards:s.boards.filter(b=>b.id!==id),id:s.id===id?null:s.id}));U([]);Msg("Quadro eliminato")}
  function plan(id,r,c){const d=by(id);if(!d)return null;if(d.r===r&&d.c===c)return {same:true};if(fits(r,c,d.w,[id]))return {r,c};const t=occ(r,c,[id]);if(t&&t.c===c&&t.w===d.w&&fits(r,c,d.w,[id,t.id])&&fits(d.r,d.c,t.w,[id,t.id]))return {r,c,swap:t.id};return null}
@@ -904,7 +1047,7 @@ function QuadriWorkspace({session}){
  const newCandidates=feedingBoards(store.boards,{cliente:clientName,clienteId:effectiveClientId})
  const effectiveFeed=newFeed||(!newCandidates.length?"rete":"")
  const groups=boardGroups(store.boards)
- const visibleGroups=groups.map(g=>({...g,visible:g.boards.filter(b=>customerName([g.cliente,b.name,b.cliente,b.cantiere].join(" ")).includes(customerName(existingQuery)))})).filter(g=>g.visible.length)
+ const visibleGroups=groups.map(g=>{const visible=g.boards.filter(b=>customerName([g.cliente,b.name,b.cliente,b.cantiere].join(" ")).includes(customerName(existingQuery))),sitesByName=new Map();for(const b of g.boards){const k=customerName(b.cantiere),site=sitesByName.get(k)||{key:k,cantiere:k,boards:[],visible:[]};site.boards.push(b);if(visible.includes(b))site.visible.push(b);sitesByName.set(k,site)}return {...g,visible,sites:[...sitesByName.values()].filter(a=>a.visible.length).sort((a,b)=>Number(!a.key)-Number(!b.key)||a.key.localeCompare(b.key,"it"))}}).filter(g=>g.visible.length)
  const clientNames=[...new Set([...clients.map(c=>customerName(c.nome)),...store.boards.map(b=>customerName(b.cliente))].filter(Boolean))].sort((a,b)=>a.localeCompare(b,"it"))
 
 
@@ -984,12 +1127,26 @@ function QuadriWorkspace({session}){
  .qsplit-right{min-width:0}
  .qsplit-left .qdiagram-scroll{max-height:calc(100vh - 180px);max-height:calc(100dvh - 180px);min-height:110px}
  @media(max-width:850px){.qsplit{grid-template-columns:minmax(0,1fr);gap:8px}.qsplit-left{position:static}.qsplit-left .qdiagram-scroll{max-height:42vh;max-height:42dvh}}
- `}</style><div className="qtop"><b>⚡ QUADRI 220V</b><span>V24 · SCHEMA E SIMBOLI RIVISTI</span></div>
+ `}</style><div className="qtop"><b>⚡ QUADRI 220V</b><span>V25 · TAVOLE TECNICHE E CANTIERI</span></div>
  <QuadriAccess session={session} cloud={cloud} page={page}/>
  {page==="home"&&<div style={{display:"grid",gap:12,maxWidth:560,margin:"24px auto"}}><button className="qprimary" style={{...tile,minHeight:140,fontSize:21}} onClick={()=>newSheet()}><span style={{fontSize:34}}>＋</span>NUOVO QUADRO</button><button style={{...tile,minHeight:140,fontSize:21}} onClick={()=>{P("existing");Msg("")}}><span style={{fontSize:32}}>▤</span>QUADRI ESISTENTI</button></div>}
- {page==="existing"&&<><h3>QUADRI PER CLIENTE</h3><div className="qbar"><input style={{flex:"1 1 200px",minWidth:0}} placeholder="CERCA CLIENTE, CANTIERE O QUADRO" value={existingQuery} onChange={e=>EQ(upper(e.target.value))}/><button className="qprimary" onClick={()=>newSheet()}>+ NUOVO QUADRO</button></div>{!store.boards.length&&<p>Non ci sono ancora quadri salvati.</p>}{store.boards.length>0&&!visibleGroups.length&&<p>Nessun quadro corrisponde alla ricerca.</p>}{visibleGroups.map(g=><section key={g.key} style={{border:"1px solid #bdc9ce",borderRadius:10,margin:"14px 0",overflow:"hidden",background:"#f3f6f7"}}><div className="qbar" style={{padding:"12px",margin:0,background:"#e1e9ed",flexWrap:"wrap",alignItems:"center"}}><div style={{flex:"1 1 170px",minWidth:0}}><b style={{display:"block",fontSize:17,overflowWrap:"anywhere"}}>{g.cliente}</b><small>{g.boards.length} {g.boards.length===1?"quadro":"quadri"}{g.visible.length!==g.boards.length?" · "+g.visible.length+" trovati":""}</small></div>{g.key!=="unknown"&&<button className="qprimary" onClick={()=>newSheet(g)}>+ NUOVO QUADRO CLIENTE</button>}</div><div style={{display:"grid",gap:8,padding:10}}>{g.visible.map(b=><div key={b.id} className="qbar" style={{background:"white",padding:8,borderRadius:8,margin:0,flexWrap:"wrap"}}><button onClick={()=>open(b.id)} style={{flex:"1 1 200px",minWidth:0,textAlign:"left",whiteSpace:"normal",overflowWrap:"anywhere"}}>{upper(b.name)||"QUADRO DA COMPILARE"}<br/><small>{b.cantiere?upper(b.cantiere)+" · ":""}{b.rows} file × {b.cols} moduli · {(b.devices||[]).length} dispositivi</small><br/><small style={{color:"#225b76"}}>⚡ ALIMENTATO DA: {sourceLabel(b,store.boards)}</small></button><button onClick={()=>deleteBoard(b.id)}>Elimina</button></div>)}</div></section>)}<button onClick={home}>← Indietro</button></>}
- {page==="create"&&<><h3>NUOVO QUADRO</h3><p className="qhint">Scegli il cliente e l’alimentazione: il primo dispositivo sarà un sezionatore già collegato alla sorgente selezionata.</p><div className="qfields"><label>NOME QUADRO<input list="board-names" value={newName} onChange={e=>NN(upper(e.target.value))}/><datalist id="board-names">{[...new Set(store.boards.map(b=>upper(b.name)))].map(n=><option key={n} value={n}/>)}</datalist></label><label>CLIENTE<input list="client-names" value={clientName} onChange={e=>changeNewClient(e.target.value)} placeholder="CERCA CLIENTE"/><datalist id="client-names">{clientNames.filter(n=>n.includes(customerName(clientName))).slice(0,120).map(n=><option key={n} value={n}/>)}</datalist></label><label>CANTIERE<input list="site-names" value={siteName} onChange={e=>SN(upper(e.target.value))}/><datalist id="site-names">{sites.map(c=><option key={c.id} value={upper(c.nome)}/>)}</datalist></label><label>MARCA PRINCIPALE INTERRUTTORI<select value={brand} onChange={e=>Brand(e.target.value)}><option value="">DA SCEGLIERE</option>{BRANDS.map(b=><option key={b} value={b}>{b}</option>)}</select></label></div>{clientError&&<p>{clientError}</p>}<div style={{margin:"12px 0",padding:12,border:"1px solid #9ebde0",borderRadius:8,background:"#edf4fb"}}><label style={{display:"block",fontWeight:700}}>⚡ ALIMENTAZIONE DEL QUADRO<select style={{width:"100%",marginTop:6,display:"block"}} disabled={!clientName.trim()} value={effectiveFeed} onChange={e=>{NewFeed(e.target.value);Msg("")}}><option value="">SCEGLI DA DOVE PRENDE ALIMENTAZIONE</option><option value="rete">ENEL — ALIMENTAZIONE DIRETTA</option>{newCandidates.map(b=><option key={b.id} value={"board:"+b.id}>DA QUADRO: {boardLabel(b)}</option>)}</select></label><small>{!clientName.trim()?"Indica prima il cliente.":newCandidates.length?"Scegli un quadro dello stesso cliente oppure ENEL per un ingresso indipendente.":"Non risultano altri quadri utilizzabili per questo cliente: ENEL è proposto come ingresso."}</small></div><h3>DIMENSIONI QUADRO</h3><div className="qfields"><label>Numero file<StepNumber label="Numero file" max={12} value={rows} onChange={R}/></label><label>Moduli per fila<StepNumber label="Moduli per fila" value={cols} onChange={C}/></label></div><div className="qbar">{[6,8,12,18,24,36,48].map(n=><button key={n} className={cols===n?"qprimary":""} onClick={()=>C(n)}>{n} M</button>)}</div><div style={{background:"#d3dbd7",padding:10,borderRadius:8,display:"grid",gap:8}}>{Array.from({length:rows},(_,r)=><div key={r} style={{display:"flex",alignItems:"center",gap:6}}><small style={{width:20}}>{r+1}</small><div style={{flex:1,display:"grid",gridTemplateColumns:"repeat("+cols+",minmax(0,1fr))",background:"#aab6b0",padding:3}}>{Array.from({length:cols},(_,c)=><div key={c} style={{height:38,background:"#f7f8f6",border:"1px solid #aeb9b1",display:"grid",placeItems:"center",fontSize:10}}>{cols<=24?c+1:""}</div>)}</div></div>)}</div><div className="qbar"><b>{rows*cols} moduli totali</b></div><div className="qbar"><button onClick={createFromList?backToBoards:home}>← Indietro</button><button className="qprimary" style={{flex:1}} onClick={create}>CONFERMA E CONTINUA →</button></div></>}
- {page==="board"&&q&&<><div className="qbar"><button onClick={backToBoards}>← Quadri</button><b>{q.name}{q.cliente?<small style={{display:"block"}}>{q.cliente}</small>:null}</b><button disabled={!undo.length} onClick={()=>{if(session)setStore(s=>({...s,boards:s.boards.map(b=>b.id===s.id?(undo.at(-1).boards.find(x=>x.id===b.id)||b):b)}));else setStore(undo.at(-1));U(h=>h.slice(0,-1));reset();Msg("Ultima modifica annullata")}}>↶ Annulla</button></div>
+ {page==="existing"&&<>
+  <h3>QUADRI PER CLIENTE E CANTIERE</h3>
+  <div className="qbar"><input style={{flex:"1 1 200px",minWidth:0}} placeholder="CERCA CLIENTE, CANTIERE O QUADRO" value={existingQuery} onChange={e=>EQ(upper(e.target.value))}/><button className="qprimary" onClick={()=>newSheet()}>+ NUOVO QUADRO</button></div>
+  {!store.boards.length&&<p>Non ci sono ancora quadri salvati.</p>}{store.boards.length>0&&!visibleGroups.length&&<p>Nessun quadro corrisponde alla ricerca.</p>}
+  {visibleGroups.map(g=><section key={g.key} style={{border:"1px solid #bdc9ce",borderRadius:10,margin:"14px 0",overflow:"hidden",background:"#f3f6f7"}}>
+   <div className="qbar" style={{padding:12,margin:0,background:"#e1e9ed",alignItems:"center"}}><div style={{flex:"1 1 170px",minWidth:0}}><b style={{display:"block",fontSize:17,overflowWrap:"anywhere"}}>{g.cliente}</b><small>{new Set(g.boards.map(b=>customerName(b.cantiere)).filter(Boolean)).size} cantieri · {g.boards.length} {g.boards.length===1?"quadro":"quadri"}{g.visible.length!==g.boards.length?" · "+g.visible.length+" trovati":""}</small></div>{g.key!=="unknown"&&<button onClick={()=>newSheet(g)}>＋ NUOVO CANTIERE / QUADRO</button>}</div>
+   <div style={{display:"grid",gap:10,padding:10}}>
+    {g.sites.map(site=><section key={site.key||"unspecified"} style={{background:"white",border:"1px solid #cfdae2",borderRadius:7,overflow:"hidden"}}>
+     <div className="qbar" style={{margin:0,padding:"9px 10px",background:"#edf4fb",borderBottom:"1px solid #cfdae2"}}><div style={{flex:"1 1 170px",minWidth:0}}><b style={{display:"block",color:"#24527d",overflowWrap:"anywhere"}}>{site.cantiere||"CANTIERE NON INDICATO"}</b><small>{site.boards.length} {site.boards.length===1?"quadro":"quadri"}{site.visible.length!==site.boards.length?" · "+site.visible.length+" trovati":""}</small></div>{g.key!=="unknown"&&<button className="qprimary" onClick={()=>newSheet({...g,cantiere:site.cantiere})}>＋ AGGIUNGI QUADRO</button>}</div>
+     <div style={{display:"grid",gap:6,padding:7}}>{site.visible.map(b=><div key={b.id} className="qbar" style={{padding:4,borderRadius:6,margin:0,flexWrap:"wrap",alignItems:"center",borderBottom:"1px solid #e6eaed"}}><button onClick={()=>open(b.id)} style={{flex:"1 1 200px",minWidth:0,textAlign:"left",whiteSpace:"normal",overflowWrap:"anywhere",border:0}}><b>{upper(b.name)||"QUADRO DA COMPILARE"}</b><br/><small>{b.rows} file × {b.cols} moduli · {(b.devices||[]).length} dispositivi</small><br/><small style={{color:"#225b76"}}>DA: {sourceLabel(b,store.boards)}</small></button><button onClick={()=>deleteBoard(b.id)}>Elimina</button></div>)}</div>
+    </section>)}
+   </div>
+  </section>)}
+  <button onClick={home}>← Indietro</button>
+ </>}
+ {page==="create"&&<><h3>NUOVO QUADRO</h3><p className="qhint">Scegli il cliente e l’alimentazione: il primo dispositivo sarà un sezionatore già collegato alla sorgente selezionata.</p><div className="qfields"><label>NOME QUADRO<input list="board-names" value={newName} onChange={e=>NN(upper(e.target.value))}/><datalist id="board-names">{[...new Set(store.boards.map(b=>upper(b.name)))].map(n=><option key={n} value={n}/>)}</datalist></label><label>CLIENTE<input list="client-names" value={clientName} onChange={e=>changeNewClient(e.target.value)} placeholder="CERCA CLIENTE"/><datalist id="client-names">{clientNames.filter(n=>n.includes(customerName(clientName))).slice(0,120).map(n=><option key={n} value={n}/>)}</datalist></label><label>CANTIERE<input list="site-names" value={siteName} onChange={e=>SN(upper(e.target.value))}/><datalist id="site-names">{sites.map(c=><option key={c.id} value={upper(c.nome)}/>)}</datalist></label><label>MARCA PRINCIPALE INTERRUTTORI<select value={brand} onChange={e=>Brand(e.target.value)}><option value="">DA SCEGLIERE</option>{BRANDS.map(b=><option key={b} value={b}>{b}</option>)}</select></label></div>{clientError&&<p>{clientError}</p>}<div style={{margin:"12px 0",padding:12,border:"1px solid #9ebde0",borderRadius:8,background:"#edf4fb"}}><label style={{display:"block",fontWeight:700}}>⚡ ALIMENTAZIONE DEL QUADRO<select style={{width:"100%",marginTop:6,display:"block"}} disabled={!clientName.trim()} value={effectiveFeed} onChange={e=>{NewFeed(e.target.value);Msg("")}}><option value="">SCEGLI DA DOVE PRENDE ALIMENTAZIONE</option><option value="rete">ENEL — ALIMENTAZIONE DIRETTA</option>{newCandidates.some(b=>siteName.trim()&&customerName(b.cantiere)===customerName(siteName))&&<optgroup label="QUADRI DELLO STESSO CANTIERE">{newCandidates.filter(b=>siteName.trim()&&customerName(b.cantiere)===customerName(siteName)).map(b=><option key={b.id} value={"board:"+b.id}>{upper(b.name)}</option>)}</optgroup>}{newCandidates.some(b=>!siteName.trim()||customerName(b.cantiere)!==customerName(siteName))&&<optgroup label="ALTRI QUADRI DEL CLIENTE">{newCandidates.filter(b=>!siteName.trim()||customerName(b.cantiere)!==customerName(siteName)).map(b=><option key={b.id} value={"board:"+b.id}>{boardLabel(b)}</option>)}</optgroup>}</select></label><small>{!clientName.trim()?"Indica prima il cliente.":newCandidates.length?"Scegli un quadro dello stesso cliente oppure ENEL per un ingresso indipendente.":"Non risultano altri quadri utilizzabili per questo cliente: ENEL è proposto come ingresso."}</small></div><h3>DIMENSIONI QUADRO</h3><div className="qfields"><label>Numero file<StepNumber label="Numero file" max={12} value={rows} onChange={R}/></label><label>Moduli per fila<StepNumber label="Moduli per fila" value={cols} onChange={C}/></label></div><div className="qbar">{[6,8,12,18,24,36,48].map(n=><button key={n} className={cols===n?"qprimary":""} onClick={()=>C(n)}>{n} M</button>)}</div><div style={{background:"#d3dbd7",padding:10,borderRadius:8,display:"grid",gap:8}}>{Array.from({length:rows},(_,r)=><div key={r} style={{display:"flex",alignItems:"center",gap:6}}><small style={{width:20}}>{r+1}</small><div style={{flex:1,display:"grid",gridTemplateColumns:"repeat("+cols+",minmax(0,1fr))",background:"#aab6b0",padding:3}}>{Array.from({length:cols},(_,c)=><div key={c} style={{height:38,background:"#f7f8f6",border:"1px solid #aeb9b1",display:"grid",placeItems:"center",fontSize:10}}>{cols<=24?c+1:""}</div>)}</div></div>)}</div><div className="qbar"><b>{rows*cols} moduli totali</b></div><div className="qbar"><button onClick={createFromList?backToBoards:home}>← Indietro</button><button className="qprimary" style={{flex:1}} onClick={create}>CONFERMA E CONTINUA →</button></div></>}
+ {page==="board"&&q&&<><div className="qbar"><button onClick={backToBoards}>← Quadri</button><b>{q.name}{q.cliente?<small style={{display:"block"}}>{q.cliente}{q.cantiere?" · "+q.cantiere:""}</small>:null}</b>{!guided&&<button className="qprimary" onClick={()=>newSheet(q)}>＋ QUADRO STESSO CANTIERE</button>}<button disabled={!undo.length} onClick={()=>{if(session)setStore(s=>({...s,boards:s.boards.map(b=>b.id===s.id?(undo.at(-1).boards.find(x=>x.id===b.id)||b):b)}));else setStore(undo.at(-1));U(h=>h.slice(0,-1));reset();Msg("Ultima modifica annullata")}}>↶ Annulla</button></div>
  {tab==="front"&&<><div style={{border:"1px solid #9ebde0",borderRadius:8,padding:10,margin:"8px 0",background:"#edf4fb"}}><label style={{fontWeight:700}}>MARCA INTERRUTTORI DEL QUADRO<select value={q.brand||""} onChange={e=>commit({brand:e.target.value})} style={{width:"100%",display:"block",marginTop:4}}><option value="">SCEGLI MARCA</option>{allBrands.map(b=><option key={b} value={b}>{b}</option>)}</select></label><small>Marca proposta per i nuovi interruttori, modificabile per singolo articolo.</small></div><h3 style={{margin:"12px 0"}}>3. Fronte quadro e inserimento multiplo</h3><div style={shortcuts}>{[["switch","▦","SCELTA INTERRUTTORI"],["archive","▤","ARCHIVIO INTERRUTTORI"],["other","⊕","ALTRI DISPOSITIVI"]].map(([m,i,n])=><button key={m} className={mode===m?"qprimary":""} style={tile} onClick={()=>{Mode(mode===m?"":m);Pole(0);Choice(null);A(null);D(null);Q("");Msg("")}}><span style={{fontSize:28}}>{i}</span>{n}</button>)}</div>
  {mode&&<div style={{background:"white",border:"1px solid #b5c5d3",borderRadius:8,padding:12,margin:"10px 0"}}><div className="qbar" style={{marginTop:0}}><b style={{flex:1}}>{mode==="switch"?"Scelta interruttori":mode==="archive"?"Archivio interruttori":"Altri dispositivi"}</b><button onClick={()=>{Mode("");Choice(null)}}>Chiudi ✕</button></div>
  {mode==="switch"&&<><div style={shortcuts}>{[1,"1P+N",2,3,4].map(n=><button key={n} className={pole===n?"qprimary":""} style={{flex:1,minHeight:52,fontSize:18}} onClick={()=>{Pole(n);Choice(null)}}>{poleLabel(n)}</button>)}</div>{pole&&(pole===1?["Magnetotermico","Sezionatore"]:["Magnetotermico","Magnetotermico differenziale",COMPOSITE,"Differenziale","Sezionatore"]).map(t=><div className="qbar" key={t} style={{borderBottom:"1px solid #e1e6eb",paddingBottom:8}}><div style={{width:42,height:55}}><DeviceGraphic d={{type:t,mt:poleCount(pole),vigi:poleCount(pole)}}/></div><b style={{flex:1}}>{t==="Differenziale"?"Differenziale puro":t}</b>{picker(t,pole)}</div>)}</>}

@@ -74,6 +74,7 @@ export default function CarrelliPage() {
   const interventoIdDaUrl = searchParams.get("intervento_id")
 
   const [carrelli, setCarrelli] = useState([])
+  const [gruppiCatalogo, setGruppiCatalogo] = useState(new Set())
   const [tipoRicerca, setTipoRicerca] = useState("fisso")
   const [tipoCSV, setTipoCSV] = useState("fisso")
   const [tipoNuovo, setTipoNuovo] = useState("fisso")
@@ -234,7 +235,10 @@ export default function CarrelliPage() {
       }
       carrelliCompleti.push(...(data || []))
       if (!data || data.length < 500) {
-        setCarrelli(carrelliCompleti)
+        const ordinari=carrelliCompleti.filter(c=>c.categoria_carrello!=='CATALOGO_220V')
+        const usati=new Set(ordinari.map(c=>String(c.insieme_carrello||'').trim()))
+        setGruppiCatalogo(new Set(carrelliCompleti.filter(c=>c.categoria_carrello==='CATALOGO_220V').map(c=>String(c.insieme_carrello||'').trim()).filter(n=>n&&!usati.has(n))))
+        setCarrelli(ordinari)
         return
       }
     }
@@ -3376,10 +3380,10 @@ export default function CarrelliPage() {
           }}>
             <div style={{ background: "white", border: "1px solid #ddd", borderRadius: 8, padding: 10 }}>
               <div style={{ fontWeight: 700, marginBottom: 8 }}>Gruppi creati</div>
-              {insiemiCarrelli.length === 0 ? (
+              {insiemiCarrelli.filter(i=>!gruppiCatalogo.has(String(i.nome||'').trim())).length === 0 ? (
                 <div style={{ color: "#666" }}>Nessun gruppo creato.</div>
               ) : (
-                insiemiCarrelli.map(i => {
+                insiemiCarrelli.filter(i=>!gruppiCatalogo.has(String(i.nome||'').trim())).map(i => {
                   const attivo = String(insiemeDestinazione || "") === String(i.nome || "")
                   const quanti = carrelli.filter(c =>
                     String(c.insieme_carrello || "").trim() === String(i.nome || "").trim()
@@ -3467,7 +3471,7 @@ export default function CarrelliPage() {
                 style={isMobile ? { width: "100%", padding: 8, boxSizing: "border-box" } : { minWidth: 230, padding: 8 }}
               >
                 <option value="">Scegli gruppo...</option>
-                {insiemiCarrelli.map(i => <option key={i.id} value={i.nome}>{i.nome}</option>)}
+                {insiemiCarrelli.filter(i=>!gruppiCatalogo.has(String(i.nome||'').trim())).map(i => <option key={i.id} value={i.nome}>{i.nome}</option>)}
               </select>
               <button onClick={spostaCarrelliNellInsieme} disabled={!insiemeDestinazione || carrelliSelezionatiInsieme.length === 0 || salvandoInsieme}>
                 📦 Inserisci nel gruppo ({carrelliSelezionatiInsieme.length})

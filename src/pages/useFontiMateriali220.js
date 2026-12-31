@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react'
 import {supabase} from '../supabaseClient'
-import {makeArchive,latestMaterials} from './fontiMateriali220'
+import {makeArchive,latestMaterials,isCatalogDoc} from './fontiMateriali220'
 
 const HEADER='id,data,created_at,tipo,nome,nome_carrello,numero_ddt,numero_ordine,creatore_carrello,descrizione_ricerca,insieme_carrello,categoria_carrello'
 const LINE='id,bolla_id,codice,descrizione,quantita,ordine'
@@ -29,7 +29,11 @@ async function recentArchive(){
 }
 async function loadArchive(){
  const [headers,lines,prefs]=await Promise.all([allPages('bolle_acquisto',HEADER),allPages('bolle_righe',LINE),allPages('articoli_preferiti',PREF)])
- return makeArchive(headers,lines,prefs)
+ const catalogIds=headers.filter(isCatalogDoc).map(h=>h.id)
+ // Only load metadata for catalog families; never load complete Sonepar documents here.
+ const meta=new Map()
+ if(catalogIds.length){try{for(const r of await allPages('bolle_acquisto','id,raw_json',q=>q.eq('categoria_carrello','CATALOGO_220V')))meta.set(r.id,r.raw_json)}catch(err){console.warn('Metadati catalogo non disponibili',err)}}
+ return makeArchive(headers.map(h=>meta.has(h.id)?{...h,raw_json:meta.get(h.id)}:h),lines,prefs)
 }
 // Recupera le marche esatte quando sono disponibili nel listino già accessibile al gestionale.
 // La ricerca funziona anche senza listino, con le marche del catalogo collegato e le sigle note.

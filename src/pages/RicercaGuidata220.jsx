@@ -1,7 +1,7 @@
 import {useEffect,useMemo,useRef,useState,useId} from "react"
 import {createPortal} from "react-dom"
 import useFontiMateriali220 from "./useFontiMateriali220"
-import {scopes,scopeLabel,materialKey,latestMaterials,makeIndex,filterDocs,docsWithMatches,rowsForDocs,docDate,sortByLabels} from "./fontiMateriali220"
+import {scopes,scopeLabel,materialKey,latestMaterials,makeIndex,filterDocs,docsWithMatches,rowsForDocs,docDate,sortByLabels,catalogFromArchive} from "./fontiMateriali220"
 import Foto220,{haFoto} from "./Foto220"
 import "./RicercaGuidata220.css"
 import {useCatalog,importCatalog220} from "./Catalogo220"
@@ -49,12 +49,14 @@ export default function RicercaGuidata220({onInsert,onClose,disabled,existing=[]
  const [familyFilter,setFamilyFilter]=useState(null),[catalogBusy,setCatalogBusy]=useState(false)
  const complete=useCatalog(),sources=useFontiMateriali220()
  const fullRows=useMemo(()=>complete.map(fromFull).filter(Boolean),[complete])
- const catalog=useMemo(()=>mergeRows(fullRows,data?.rows||[]),[fullRows,data])
  const archive=useMemo(()=>{
   if(!sources.recent||sources.recent===sources.archive)return sources.archive
   const docs=new Map(sources.archive.documents.map(d=>[d.id,d]));for(const d of sources.recent.documents)docs.set(d.id,d)
   return {documents:[...docs.values()],favorites:sources.archive.favorites}
  },[sources.archive,sources.recent])
+ const cloud=useMemo(()=>catalogFromArchive(archive,safePhoto),[archive])
+ const catalog=useMemo(()=>mergeRows(fullRows,[...(data?.rows||[]),...cloud.rows]),[fullRows,data,cloud])
+ const envs=useMemo(()=>{const byName=new Map((data?.envs||[]).map(e=>[norm(e.name),e]));for(const e of cloud.envs)byName.set(norm(e.name),e);return [...byName.values()].sort((a,b)=>cmp.compare(a.name,b.name))},[data,cloud])
  const index=useMemo(()=>makeIndex(catalog,archive,sources.brands),[catalog,archive,sources.brands])
  const all=useMemo(()=>[...index.values()],[index])
  const selectedRows=Object.values(selected),selectedCount=selectedRows.length
@@ -84,8 +86,8 @@ export default function RicercaGuidata220({onInsert,onClose,disabled,existing=[]
  const docMode=scope==='bolle'||scope==='carrelli'
  const sourceDocs=useMemo(()=>docMode?archive.documents.filter(d=>d.kind===scope):[],[archive,scope,docMode])
  const candidateDocs=useMemo(()=>docMode?filterDocs(sourceDocs,scope,docFilters):[],[sourceDocs,scope,docFilters,docMode])
- const currentEnv=data?.envs.find(a=>a.id===env),currentCart=currentEnv?.carts.find(c=>c.id===cart)
- const byId=useMemo(()=>new Map((data?.rows||[]).map(r=>[r.id,r])),[data])
+ const currentEnv=envs.find(a=>a.id===env),currentCart=currentEnv?.carts.find(c=>c.id===cart)
+ const byId=useMemo(()=>new Map([...(data?.rows||[]),...cloud.rows].map(r=>[r.id,r])),[data,cloud])
  const base=useMemo(()=>{
   if(docMode)return rowsForDocs(candidateDocs,index)
   if(scope==='preferiti')return archive.favorites.map(r=>index.get(r.key)).filter(Boolean)
@@ -140,7 +142,7 @@ export default function RicercaGuidata220({onInsert,onClose,disabled,existing=[]
   {sources.brandLoading&&<p className="rg-muted" role="status">Completamento marche dal listino…</p>}
   {sources.error&&<p className="rg-msg" role="status">{sources.error}</p>}
   {message&&<p className="rg-msg" role="status">{message}</p>}
-  <details className="rg-config" open={scope==='catalogo'?true:undefined}><summary>CATALOGO E AMBIENTI DI LAVORO · {catalog.length.toLocaleString('it-IT')} CODICI</summary><div className="rg-tools"><button type="button" className="rg-btn rg-primary" onClick={connect}>{data?'AGGIORNA DAI MIEI AMBIENTI':'COLLEGA I MIEI AMBIENTI DI LAVORO'}</button><label className="rg-btn rg-light rg-file">{catalogBusy?'CARICAMENTO...':complete.length?'IMPORTA CATALOGO JSON':'CARICA ARCHIVIO COMPLETO (JSON)'}<input disabled={catalogBusy} type="file" accept=".json,application/json" onChange={file}/></label></div>{!complete.length&&<p className="rg-muted">Per aggiungere l'archivio completo di 4.972 articoli, importa Catalogo_220V.json una sola volta su questo browser.</p>}{scope==='catalogo'&&<div className="rg-context"><label>AMBITO DI RICERCA<select value={currentEnv?.id||''} onChange={e=>chooseEnv(e.target.value)}><option value="">TUTTI I MATERIALI DEL CATALOGO</option>{(data?.envs||[]).map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>{currentEnv&&<label>CARRELLO<select value={currentCart?.id||''} onChange={e=>chooseCart(e.target.value)}><option value="">TUTTI I CARRELLI</option>{[...currentEnv.carts].sort((a,b)=>cmp.compare(a.name,b.name)).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}</div>}</details>
+  <details className="rg-config" open={scope==='catalogo'?true:undefined}><summary>CATALOGO E AMBIENTI DI LAVORO · {catalog.length.toLocaleString('it-IT')} CODICI</summary><div className="rg-tools"><button type="button" className="rg-btn rg-primary" onClick={connect}>{data?'AGGIORNA DAI MIEI AMBIENTI':'COLLEGA I MIEI AMBIENTI DI LAVORO'}</button><label className="rg-btn rg-light rg-file">{catalogBusy?'CARICAMENTO...':complete.length?'IMPORTA CATALOGO JSON':'CARICA ARCHIVIO COMPLETO (JSON)'}<input disabled={catalogBusy} type="file" accept=".json,application/json" onChange={file}/></label></div>{cloud.envs.length>0&&<p className="rg-muted">{cloud.envs.length} AMBIENTI SALVATI ONLINE · {uniqueCodes(cloud.rows).length} ARTICOLI · DISPONIBILI SU TUTTI I DISPOSITIVI</p>}{!complete.length&&<p className="rg-muted">Per aggiungere anche l'archivio completo di 4.972 articoli, importa Catalogo_220V.json su questo browser.</p>}{scope==='catalogo'&&<div className="rg-context"><label>AMBITO DI RICERCA<select value={currentEnv?.id||''} onChange={e=>chooseEnv(e.target.value)}><option value="">TUTTI I MATERIALI DEL CATALOGO</option>{envs.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>{currentEnv&&<label>TIPOLOGIA / FAMIGLIA<select value={currentCart?.id||''} onChange={e=>chooseCart(e.target.value)}><option value="">TUTTE LE TIPOLOGIE</option>{[...currentEnv.carts].sort((a,b)=>cmp.compare(a.name,b.name)).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}</div>}</details>
   <div className="rg-layout">
    <div className="rg-panel">
     <div className="rg-title"><h3>{scope==='all'?'RICERCA MATERIALI':scopeLabel[scope]}</h3><button type="button" className="rg-btn rg-light" onClick={reset}>AZZERA</button></div>

@@ -9,7 +9,8 @@ export const materialKey=(r)=>{
 const validMaterial=r=>materialKey(r)!==''&&materialKey(r)!=='DES:'
 // Sigle Sonepar già riconosciute nel catalogo 220V. Per le altre si usa il produttore effettivo del catalogo/listino.
 const knownBrands={VIW:'Vimar',SNR:'Schneider Electric',EAO:'Eaton',BTI:'BTicino',CMC:'CAME',CEM:'Cembre',LEG:'Legrand',GEW:'Gewiss',PHL:'Philips',FIS:'Fischer',FSC:'Fischer',FIN:'Finder',LDV:'Ledvance',HIK:'Hikvision',ITW:'Italweber',QBX:'Qubix',PAL:'Palazzoli',BEG:'Beghelli',AVE:'AVE',ABB:'ABB',LOV:'Lovato',OBO:'OBO Bettermann',THE:'Theben',DDR:'Delta Dore',HAG:'Hager',PHC:'Phoenix Contact',ORB:'Orbis',TCI:'TCI',BYD:'BYD',DEH:'DEHN',WAG:'Wago',PMP:'PM Flex'}
-export const sourceType=f=>f.tipo==='carrello'?'carrelli':'bolle'
+export const isCatalogDoc=f=>f.tipo==='carrello'&&f.categoria_carrello==='CATALOGO_220V'
+export const sourceType=f=>isCatalogDoc(f)?'catalogo':f.tipo==='carrello'?'carrelli':'bolle'
 export const docName=f=>text(f.nome_carrello)||text(f.nome)|| (f.numero_ddt?'DDT '+text(f.numero_ddt):f.numero_ordine?'ORDINE '+text(f.numero_ordine):'SENZA TITOLO')
 export const docDate=f=>text(f.data).slice(0,10)
 const created=f=>text(f.created_at)||docDate(f)
@@ -22,6 +23,27 @@ export function makeArchive(headers,lines,prefs){
  const documents=headers.map(h=>({...h,kind:sourceType(h),title:docName(h),creator:text(h.creatore_carrello),typeCart:/^\[220V:(CLIENTE|IMPORTAZIONE|IMPORTATA)\] /.test(text(h.descrizione_ricerca))?'cliente':'fisso',items:(byDoc.get(text(h.id))||[]).sort(orderLine)})).filter(d=>d.items.length).sort(byDate)
  const favorites=[...prefs].sort((a,b)=>text(b.ultimo_utilizzo).localeCompare(text(a.ultimo_utilizzo))).filter(validMaterial).map(lineItem)
  return {documents,favorites}
+}
+// Catalog families are saved in the database; references are the original document and line IDs.
+export function catalogFromArchive(archive,safePhoto){
+ const envs=new Map(),rows=[]
+ for(const doc of archive.documents.filter(isCatalogDoc)){
+  const name=text(doc.insieme_carrello)||'CATALOGO', id='db:'+name
+  if(!envs.has(id))envs.set(id,{id,name,carts:[]})
+  const env=envs.get(id),cart={id:'db:'+doc.id,name:doc.title,ids:[]}
+  const metadata=new Map((Array.isArray(doc.raw_json?.archivio_220v)?doc.raw_json.archivio_220v:[]).map(r=>[text(r.code).toUpperCase(),r]))
+  const chapter=name.match(/^\d+\b/)?.[0]||'db'
+  for(const line of doc.items){
+   if(!line.code)continue
+   const m=metadata.get(line.code)||{},brand=text(m.brand)||(name==='MOTORI CANCELLO'?'CAME':'')
+   const id=chapter+':db:'+line.id,group=name+' · '+doc.title
+   const purchase=m.purchased==='Già acquistato'?'yes':m.purchased==='Non acquistato'?'no':'unknown'
+   rows.push({id,code:line.code,description:line.description||line.code,brand,group,manufacturer:text(m.manufacturer_code),type:doc.title,purchase,unit:text(m.unit),multiplier:text(m.multiplier),photo:safePhoto(m.photo),attributes:{brand,device:doc.title},fields:[]})
+   cart.ids.push(id)
+  }
+  if(cart.ids.length)env.carts.push(cart)
+ }
+ return {rows,envs:[...envs.values()].filter(e=>e.carts.length).sort((a,b)=>cmp.compare(a.name,b.name))}
 }
 export function latestMaterials(archive,n=50){
  const out=[],seen=new Set();for(const doc of archive.documents.filter(d=>d.kind==='bolle').sort(byImport)){for(const line of doc.items){if(seen.has(line.key))continue;seen.add(line.key);out.push({line,doc});if(out.length>=n)return out}}return out

@@ -1,4 +1,5 @@
 import Acti9 from "./Acti9"
+import RicercaGuidata220 from "./RicercaGuidata220"
 import { useEffect, useRef, useState } from "react"
 import { supabase } from "../supabaseClient"
 import dayjs from "dayjs"
@@ -86,6 +87,8 @@ export default function InterventiPage({incorporato=false, interventoId=null, da
   const [categoriaFornitoreSelezionata, setCategoriaFornitoreSelezionata] = useState("")
 
   const [showAltroMat, setShowAltroMat] = useState(false)
+  const [showRicercaGuidata, setShowRicercaGuidata] = useState(false)
+  const [messaggioRicercaGuidata, setMessaggioRicercaGuidata] = useState("")
   const [interventoAppenaSalvato, setInterventoAppenaSalvato] = useState(false)
 
   const [altroMat, setAltroMat] = useState({
@@ -141,6 +144,25 @@ export default function InterventiPage({incorporato=false, interventoId=null, da
       return {...prev,materiali}
     })
     setSoneparPreview(null);setSoneparMessage((rows.length-skipped)+" nuove righe"+(skipped?" · "+skipped+(soneparMerge?" quantità sommate":" già presenti, saltate"):"")+". Salva l'intervento per registrare i materiali.")
+  }
+
+  useEffect(()=>{setShowRicercaGuidata(false);setMessaggioRicercaGuidata("")},[soneparTarget])
+  function aggiungiMaterialiGuidati(rows,merge){
+    if(!form.cliente_id||saving||inserendoMateriali)return false
+    const savedCodes=new Set(form.materiali.map(m=>String(m.codice||"").trim().toUpperCase()))
+    const skipped=rows.filter(m=>savedCodes.has(m.codice)).length
+    setForm(prev=>{
+      const materiali=[...prev.materiali]
+      for(const row of rows){
+        const index=materiali.findIndex(m=>String(m.codice||"").trim().toUpperCase()===row.codice)
+        if(index<0)materiali.push({codice:row.codice,descrizione:row.descrizione,quantita:row.quantita})
+        else if(merge)materiali[index]={...materiali[index],quantita:Number(materiali[index].quantita||0)+row.quantita}
+      }
+      return {...prev,materiali}
+    })
+    setMessaggioRicercaGuidata((rows.length-skipped)+" nuove righe"+(skipped?" · "+skipped+(merge?" quantità sommate":" già presenti, saltate"):"")+". SALVA L’INTERVENTO per registrare i materiali.")
+    setTimeout(()=>ultimoMaterialeRef.current?.scrollIntoView({behavior:"smooth",block:"center"}),140)
+    return true
   }
 
   // --- MODALITÀ VOCALE: Cliente -> Cantiere -> Descrizione -> Operatori -> Ore ---
@@ -2670,6 +2692,7 @@ export default function InterventiPage({incorporato=false, interventoId=null, da
     }
 
     setShowAltroMat(false)
+    setShowRicercaGuidata(false)
     setShowPreferitiMat(true)
     setSearchMat("")
     setMaterialiSelezionati([])
@@ -3196,6 +3219,10 @@ export default function InterventiPage({incorporato=false, interventoId=null, da
                 </button>
               )}
             </div>
+
+            <button type="button" disabled={!form.cliente_id||saving||inserendoMateriali} onClick={()=>{setShowPreferitiMat(false);setShowAltroMat(false);setShowRicercaGuidata(true)}} style={{...materialeSceltaButton,background:"#143449",color:"white",width:"100%",margin:"10px 0",minHeight:50}}>RICERCA GUIDATA · AMBIENTI E CARRELLI</button>
+            {messaggioRicercaGuidata&&<div role="status" style={{padding:10,color:"#176348",fontWeight:650}}>{messaggioRicercaGuidata}</div>}
+            {showRicercaGuidata&&<RicercaGuidata220 key={soneparTarget} disabled={!form.cliente_id||saving||inserendoMateriali} existing={form.materiali} onInsert={aggiungiMaterialiGuidati} onClose={()=>setShowRicercaGuidata(false)}/>}
 
             <div style={{border:"1px solid #b9d1e6",background:"#f5faff",borderRadius:10,padding:12,margin:"10px 0"}}>
               <Acti9 action="Aggiungi" disabled={!form.cliente_id||saving||inserendoMateriali} onPick={(a,quantita)=>{

@@ -1,0 +1,1 @@
+-- Le installazioni Supabase possono concedere EXECUTE ad anon tramite privilegi predefiniti.\nrevoke execute on function public.importa_sonepar_assistita(jsonb,jsonb) from anon;\nrevoke execute on function public.consume_quadro_foto_quota() from anon;\n

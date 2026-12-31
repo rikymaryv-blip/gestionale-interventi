@@ -1,16 +1,13 @@
 import {useEffect,useMemo,useRef,useState} from "react"
 import Foto220,{haFoto} from "./Foto220"
 import "./RicercaGuidata220.css"
+import {useCatalog,importCatalog220} from "./Catalogo220"
+import {text,norm,cmp,uniq,labels,fromFull,mergeRows,matchQuery,rowMatch,typeMatch,uniqueValues,typesOf,guessFamily,fieldsFor} from "./ricercaAdattiva220"
 
 const SITE="https://catalogo-220v-ambienti-nsefj7.riky-maryv.chatgpt.site"
 const STORAGE="220v.guidedCatalog.v1"
 const FORMAT="220v-guided-materials-v1"
-const text=v=>String(v??"").trim()
-const norm=v=>text(v).normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/(\d)[.,](?=\d)/g,"$1.").replace(/\s+/g," ")
-const cmp=new Intl.Collator("it",{numeric:true,sensitivity:"base"})
-const labels={brand:"Produttore",diameter:"Diametro",color:"Colore",modules:"Moduli",size:"Dimensioni",type:"Tipologia",series:"Serie",current:"Ampere",poles:"Numero poli",icn:"Potere di interruzione",diff:"Classe differenziale",sensitivity:"Sensibilità",section:"Sezione",kelvin:"Temperatura colore",watts:"Potenza LED"}
 const safePhoto=value=>{try{const u=new URL(value);return u.protocol==="https:"&&u.hostname==="ita-sonita.mo.cloudinary.net"?u.href:""}catch{return ""}}
-const uniq=a=>[...new Set(a)]
 function validate(raw){
  if(raw?.format!==FORMAT||!Array.isArray(raw.rows)||!Array.isArray(raw.envs)||raw.rows.length>20000||raw.envs.length>200)throw Error("Archivio non valido.")
  const rows=raw.rows.map(r=>{
@@ -30,19 +27,21 @@ function validate(raw){
 function cached(){try{return validate(JSON.parse(localStorage.getItem(STORAGE)||"null"))}catch{return null}}
 function ProductPhoto({row}){
  const [failed,setFailed]=useState(false)
- if(row.photo&&!failed)return <img className="rg-photo" src={row.photo} alt={"Foto "+row.code} loading="lazy" referrerPolicy="no-referrer" onError={()=>setFailed(true)}/>
+ if((safePhoto(row.photo)||/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(row.photo))&&!failed)return <img className="rg-photo" src={row.photo} alt={"Foto "+row.code} loading="lazy" referrerPolicy="no-referrer" onError={()=>setFailed(true)}/>
  if(haFoto(row.code))return <Foto220 codice={row.code} size={66}/>
  return <span className="rg-photo rg-no-photo">FOTO NON DISPONIBILE</span>
 }
-const match=(r,k,value)=>!value?.value||(value.exact?norm(r.attributes[k])===norm(value.value):norm(r.attributes[k]).includes(norm(value.value)))
 const uniqueCodes=rows=>[...new Map(rows.map(r=>[r.code,r])).values()]
 const qnum=v=>Number(String(v).replace(",","."))
 export default function RicercaGuidata220({onInsert,onClose,disabled,existing=[]}){
  const [data,setData]=useState(cached),[env,setEnv]=useState(""),[cart,setCart]=useState(""),[filters,setFilters]=useState({}),[q,setQ]=useState(""),[only,setOnly]=useState(false),[selected,setSelected]=useState({}),[limit,setLimit]=useState(40),[message,setMessage]=useState(""),[merge,setMerge]=useState(false),[expanded,setExpanded]=useState({})
+ const [familyFilter,setFamilyFilter]=useState(null),[catalogBusy,setCatalogBusy]=useState(false)
+ const complete=useCatalog()
+ const fullRows=useMemo(()=>complete.map(fromFull).filter(Boolean),[complete])
  const other=useRef(null),nonce=useRef(null)
  const accept=raw=>{
   try{const parsed=validate(raw);setData(parsed);let saved=true;try{localStorage.setItem(STORAGE,JSON.stringify(parsed))}catch{saved=false}
-   setEnv(parsed.envs[0]?.id||"");setCart("");setFilters({});setQ("");setSelected({});setLimit(40);setExpanded({})
+   setEnv("");setCart("");setFilters({});setFamilyFilter(null);setQ("");setSelected({});setLimit(40);setExpanded({})
    setMessage((parsed.rows.length?"Catalogo collegato · "+uniqueCodes(parsed.rows).length+" articoli.":"Catalogo collegato, ma non contiene carrelli attivi.")+(saved?"":" Memoria piena: disponibile solo in questa sessione."));return true
   }catch(e){setMessage("Collegamento non riuscito: "+e.message);return false}
  }
@@ -63,23 +62,37 @@ export default function RicercaGuidata220({onInsert,onClose,disabled,existing=[]
  async function file(e){
   const f=e.target.files?.[0];e.target.value="";if(!f)return
   if(selectedCount&&!confirm("Importare il nuovo catalogo? Le spunte non ancora inserite verranno azzerate."))return
-  try{if(f.size>10000000)throw Error("File troppo grande.");accept(JSON.parse(await f.text()))}catch(err){setMessage("Importazione non riuscita: "+err.message)}
+  try{if(f.size>15000000)throw Error("File troppo grande.");const raw=JSON.parse(await f.text());if(raw.format==="220v-5014-v1"){setCatalogBusy(true);try{const n=await importCatalog220(f);setEnv("");setCart("");setSelected({});reset();setMessage("Archivio completo collegato · "+n+" articoli. I carrelli esistenti sono conservati.")}finally{setCatalogBusy(false)}}else accept(raw)}catch(err){setMessage("Importazione non riuscita: "+err.message)}
  }
- const currentEnv=data?.envs.find(a=>a.id===env)||data?.envs[0]
+ const currentEnv=data?.envs.find(a=>a.id===env)
  const currentCart=currentEnv?.carts.find(c=>c.id===cart)
  const byId=useMemo(()=>new Map((data?.rows||[]).map(r=>[r.id,r])),[data])
+ const all=useMemo(()=>mergeRows(fullRows,data?.rows||[]),[fullRows,data])
  const base=useMemo(()=>{
-  const ids=currentCart?.ids||uniq((currentEnv?.carts||[]).flatMap(c=>c.ids))
-  return ids.map(id=>byId.get(id)).filter(Boolean)
- },[currentEnv,currentCart,byId])
- const fieldKeys=useMemo(()=>uniq(["brand",...base.flatMap(r=>r.fields)]).filter(k=>base.some(r=>r.attributes[k])),[base])
- const queried=base.filter(r=>(!only||r.purchase==="yes")&&norm(q).split(" ").every(t=>norm([r.code,r.description,r.brand,r.group,r.manufacturer,...Object.values(r.attributes)].join(" ")).includes(t)))
- const filtered=queried.filter(r=>Object.entries(filters).every(([k,v])=>match(r,k,v)))
+  if(!currentEnv)return all
+  const ids=currentCart?.ids||uniq(currentEnv.carts.flatMap(c=>c.ids))
+  const guided=ids.map(id=>byId.get(id)).filter(Boolean)
+  const codes=new Set(guided.map(r=>r.code))
+  return mergeRows(fullRows.filter(r=>codes.has(r.code)),guided)
+ },[all,currentEnv,currentCart,byId,fullRows])
+ const queried=useMemo(()=>base.filter(r=>(!only||r.purchase==="yes")&&matchQuery(r,q)),[base,q,only])
+ const families=useMemo(()=>typesOf(queried),[queried])
+ const automatic=useMemo(()=>guessFamily(q,queried),[q,queried])
+ const familyText=familyFilter?.value??automatic
+ const familyRows=useMemo(()=>queried.filter(r=>!familyText||(familyFilter?.exact||familyFilter===null?norm(r.family)===norm(familyText):typeMatch(r.family,familyText))),[queried,familyText,familyFilter])
+ // Quando un produttore identifica una sola famiglia, adatta anche i filtri alla famiglia rimanente.
+ const brandRows=filters.brand?.value?familyRows.filter(r=>rowMatch(r,'brand',filters.brand)):familyRows
+ const narrowed=brandRows.length&&typesOf(brandRows).length===1?brandRows:familyRows
+ const fieldKeys=useMemo(()=>{const keys=fieldsFor(narrowed);return typesOf(familyRows).length>1&&filters.brand?.value?uniq(["brand",...keys]):keys},[narrowed,familyRows,filters.brand])
+ const activeFilters=Object.entries(filters).filter(([k])=>fieldKeys.includes(k))
+ const filtered=familyRows.filter(r=>activeFilters.every(([k,v])=>rowMatch(r,k,v)))
  const results=uniqueCodes(filtered)
  const selectedRows=Object.values(selected),selectedCount=selectedRows.length
  const existingCodes=new Set(existing.map(m=>text(m.codice).toUpperCase()))
  const valid=selectedRows.every(r=>Number.isFinite(qnum(r.qty))&&qnum(r.qty)>0&&qnum(r.qty)<=1000000)
- function reset(){setFilters({});setQ("");setExpanded({});setLimit(40)}
+ function reset(){setFilters({});setFamilyFilter(null);setQ("");setExpanded({});setLimit(40)}
+ function query(value){setQ(value);setFamilyFilter(null);setFilters({});setExpanded({});setLimit(40)}
+ function typeFamily(value,exact=false){setFamilyFilter({value,exact});setFilters({});setExpanded({});setLimit(40)}
  function chooseEnv(id){setEnv(id);setCart("");reset()}
  function chooseCart(id){setCart(id);reset()}
  function setFilter(k,value,exact=false){setFilters(prev=>({...prev,[k]:{value,exact}}));setLimit(40)}
@@ -90,25 +103,30 @@ export default function RicercaGuidata220({onInsert,onClose,disabled,existing=[]
   const rows=selectedRows.map(r=>({codice:r.code,descrizione:r.description,quantita:qnum(r.qty)}))
   if(onInsert(rows,merge)!==false){setSelected({});setMessage("Materiali aggiunti. Salva l’intervento per registrarli.");onClose?.()}
  }
- return <section className="rg-shell" aria-label="Ricerca guidata 220V">
-  <header className="rg-header"><div><strong>RICERCA GUIDATA 220V</strong><small>AMBIENTI DI LAVORO · CARRELLI</small></div><button type="button" className="rg-btn rg-light" onClick={()=>{if(!selectedCount||confirm("Chiudere e annullare le spunte non inserite?"))onClose?.()}}>CHIUDI</button></header>
+ return <section className="rg-shell" aria-label="Ricerca guidata 220V" onKeyDown={e=>{if(e.key==="Enter"&&e.target.tagName==="INPUT")e.preventDefault()}}>
+  <header className="rg-header"><div><strong>RICERCA GUIDATA 220V</strong><small>ARCHIVIO COMPLETO · AMBIENTI DI LAVORO · CARRELLI</small></div><button type="button" className="rg-btn rg-light" onClick={()=>{if(!selectedCount||confirm("Chiudere e annullare le spunte non inserite?"))onClose?.()}}>CHIUDI</button></header>
   <div className="rg-tools">
    <button type="button" className="rg-btn rg-primary" onClick={connect}>{data?"AGGIORNA DAI MIEI AMBIENTI":"COLLEGA I MIEI AMBIENTI DI LAVORO"}</button>
-   <label className="rg-btn rg-light rg-file">IMPORTA CATALOGO JSON<input type="file" accept=".json,application/json" onChange={file}/></label>
-   {data&&<span className="rg-muted">{uniqueCodes(data.rows).length} CODICI · {data.envs.length} AMBIENTI</span>}
+   <label className="rg-btn rg-light rg-file">{catalogBusy?"CARICAMENTO...":complete.length?"IMPORTA CATALOGO JSON":"CARICA ARCHIVIO COMPLETO (JSON)"}<input disabled={catalogBusy} type="file" accept=".json,application/json" onChange={file}/></label>
+   <span className="rg-muted">{all.length.toLocaleString("it-IT")} CODICI UNICI{complete.length?" · "+complete.length.toLocaleString("it-IT")+" NELL’ARCHIVIO COMPLETO":""}{data?" · "+data.envs.length+" AMBIENTI":""}</span>
   </div>
   {message&&<p className="rg-msg" role="status">{message}</p>}
-  {!data?<p className="rg-empty">Collega il catalogo privato 220V una sola volta su questo browser. Ritroverai gli ambienti, i carrelli e le tue selezioni. Non devi inserire nuovamente tutti gli articoli.</p>:!currentEnv?<p className="rg-empty">Nessun ambiente con materiali nel catalogo collegato.</p>:<>
-   <div className="rg-context"><label>AMBIENTE DI LAVORO<select value={currentEnv.id} onChange={e=>chooseEnv(e.target.value)}>{data.envs.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label><label>CARRELLO<select value={currentCart?.id||""} onChange={e=>chooseCart(e.target.value)}><option value="">TUTTI I CARRELLI</option>{[...currentEnv.carts].sort((a,b)=>cmp.compare(a.name,b.name)).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label></div>
+  {!complete.length&&<p className="rg-empty">Per cercare anche nei materiali non inseriti nei carrelli, carica una sola volta il file Catalogo_220V.json (4.972 articoli). Se lo avevi già caricato nel gestionale su questo browser, viene recuperato automaticamente.</p>}
+  {!all.length?<p className="rg-empty">Carica l’archivio completo o collega i tuoi ambienti di lavoro per iniziare.</p>:<>
+   <div className="rg-context"><label>AMBITO DI RICERCA<select value={currentEnv?.id||""} onChange={e=>chooseEnv(e.target.value)}><option value="">TUTTI I MATERIALI ({all.length.toLocaleString("it-IT")})</option>{(data?.envs||[]).map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>{currentEnv&&<label>CARRELLO<select value={currentCart?.id||""} onChange={e=>chooseCart(e.target.value)}><option value="">TUTTI I CARRELLI</option>{[...currentEnv.carts].sort((a,b)=>cmp.compare(a.name,b.name)).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}</div>
    <div className="rg-layout">
     <div className="rg-panel">
-     <div className="rg-title"><h3>{currentCart?.name||"RICERCA NEI CARRELLI"}</h3><button type="button" className="rg-btn rg-light" onClick={reset}>AZZERA</button></div>
-     <label className="rg-filter">CERCA CODICE O DESCRIZIONE<input type="search" value={q} placeholder="SCRIVI..." onChange={e=>{setQ(e.target.value);setLimit(40)}}/></label>
+     <div className="rg-title"><h3>{currentCart?.name||(currentEnv?"RICERCA NEI CARRELLI":"RICERCA MATERIALI")}</h3><button type="button" className="rg-btn rg-light" onClick={reset}>AZZERA</button></div>
+     <label className="rg-filter">CERCA CODICE O DESCRIZIONE<input type="search" value={q} placeholder="SCRIVI..." onChange={e=>query(e.target.value)}/></label>
+     {(families.length>1||familyFilter!==null)&&<div className="rg-filter"><label>TIPO DI MATERIALE<input type="search" value={familyText} placeholder="SCRIVI O SCEGLI..." onChange={e=>typeFamily(e.target.value)}/></label><div className="rg-chips">{families.filter(f=>familyFilter===null||familyFilter.exact||typeMatch(f,familyText)).slice(0,expanded.family?undefined:8).map(f=><button type="button" className={"rg-chip"+(norm(familyText)===norm(f)?" rg-active":"")} key={f} onClick={()=>typeFamily(f,true)}>{f}</button>)}{families.length>8&&<button type="button" className="rg-chip" onClick={()=>setExpanded(p=>({...p,family:!p.family}))}>{expanded.family?"MENO":"ALTRI TIPI"}</button>}{familyText&&<button type="button" className="rg-chip" onClick={()=>typeFamily("")}>TUTTI I TIPI</button>}</div></div>}
      {fieldKeys.map(k=>{
-      const compatible=queried.filter(r=>Object.entries(filters).every(([key,v])=>key===k||match(r,key,v)))
-      const opts=uniq(compatible.map(r=>r.attributes[k]).filter(Boolean)).sort(cmp.compare)
-      const typed=filters[k]?.value||"",shown=opts.filter(v=>!typed||norm(v).includes(norm(typed))),list=expanded[k]?shown:shown.slice(0,8)
-      return <div key={k} className="rg-filter"><label>{(data.labels[k]||labels[k]||k).toUpperCase()}<input aria-label={data.labels[k]||labels[k]||k} type="search" placeholder="SCRIVI O SCEGLI..." value={typed} onChange={e=>setFilter(k,e.target.value)}/></label><div className="rg-chips">{list.map(v=><button type="button" className={"rg-chip"+(filters[k]?.exact&&typed===v?" rg-active":"")} aria-pressed={!!filters[k]?.exact&&typed===v} key={v} onClick={()=>setFilter(k,typed===v&&filters[k]?.exact?"":v,true)}>{v}</button>)}{shown.length>8&&<button type="button" className="rg-chip" onClick={()=>setExpanded(p=>({...p,[k]:!p[k]}))}>{expanded[k]?"MENO":"ALTRI "+(shown.length-8)}</button>}</div></div>
+      const compatible=familyRows.filter(r=>activeFilters.every(([key,v])=>key===k||rowMatch(r,key,v)))
+      const opts=uniqueValues(compatible.map(r=>r.attributes[k])).sort(cmp.compare)
+      const typed=filters[k]?.value||"",shown=opts.filter(v=>!typed||rowMatch({attributes:{[k]:v}},k,{value:typed})),list=expanded[k]?shown:shown.slice(0,8)
+      // Non mostrare campi privi di valori; un filtro attivo resta sempre modificabile.
+      if(!opts.length&&!typed)return null
+      const label=labels[k]||data?.labels?.[k]||k
+      return <div key={k} className="rg-filter"><label>{label.toUpperCase()}<input aria-label={label} type="search" autoComplete="off" placeholder="SCRIVI O SCEGLI..." value={typed} onChange={e=>setFilter(k,e.target.value)}/></label><div className="rg-chips">{list.map(v=><button type="button" className={"rg-chip"+(filters[k]?.exact&&typed===v?" rg-active":"")} aria-pressed={!!filters[k]?.exact&&typed===v} key={v} onClick={()=>setFilter(k,typed===v&&filters[k]?.exact?"":v,true)}>{v}</button>)}{shown.length>8&&<button type="button" className="rg-chip" onClick={()=>setExpanded(p=>({...p,[k]:!p[k]}))}>{expanded[k]?"MENO":"ALTRI "+(shown.length-8)}</button>}</div></div>
      })}
     </div>
     <div className="rg-panel rg-results"><div className="rg-title"><h3>MATERIALI TROVATI</h3><strong className="rg-count">{results.length} ARTICOLI</strong></div>

@@ -58,6 +58,9 @@ function decode(text){
   return {...a,tecnica:Array.isArray(a.tecnica)?a.tecnica.filter(t=>typeof t==='string'):[],foto:image(a.foto)?a.foto:null,url:allowed(a.url,'www.sonepar.it')?a.url:null,pdf:allowed(a.pdf,'ita-sonita.mo.cloudinary.net')?a.pdf:null}
  })
 }
+export async function importCatalog220(file){
+ const rows=decode(await file.text());await update(rows);return rows.length
+}
 function Item({a,action,onPick,requirePrice,disabled,board,notify}){
  const [qty,set]=useState('1'),[manual,price]=useState(''),[unit,um]=useState('PZ')
  const single=a.base==='PZ'||a.base==='M'

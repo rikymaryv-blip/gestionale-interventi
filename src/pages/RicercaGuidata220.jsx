@@ -30,9 +30,9 @@ function validate(raw){
 }
 function cached(){try{return validate(JSON.parse(localStorage.getItem(STORAGE)||"null"))}catch{return null}}
 function ProductPhoto({row}){
- const [failed,setFailed]=useState(false)
- if((safePhoto(row.photo)||/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(row.photo))&&!failed)return <img className="rg-photo" src={row.photo} alt={"Foto "+row.code} loading="lazy" referrerPolicy="no-referrer" onError={()=>setFailed(true)}/>
- if(haFoto(row.code))return <Foto220 codice={row.code} size={66}/>
+ const [failed,setFailed]=useState(false),[fallback,setFallback]=useState(false)
+ if(haFoto(row.code)&&!fallback)return <Foto220 codice={row.code} size={66} onUnavailable={()=>setFallback(true)}/>
+ if((safePhoto(row.photo)||/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(row.photo))&&!failed)return <img className="rg-photo" src={row.photo} alt={"Foto "+row.code} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={()=>setFailed(true)}/>
  return <span className="rg-photo rg-no-photo">FOTO NON DISPONIBILE</span>
 }
 const uniqueCodes=rows=>[...new Map(rows.map(r=>[r.code,r])).values()]

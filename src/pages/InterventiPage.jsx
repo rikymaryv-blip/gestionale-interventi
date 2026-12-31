@@ -1,3 +1,4 @@
+import {readBoardTransfer,clearBoardTransfer} from "./quadriMateriali220"
 import Acti9 from "./Acti9"
 import RicercaGuidata220 from "./RicercaGuidata220"
 import {materialKey} from "./fontiMateriali220"
@@ -110,6 +111,13 @@ export default function InterventiPage({incorporato=false, interventoId=null, da
   }
 
   const [form, setForm] = useState(() => ({...formVuoto, operatori:editIdDaUrl?[]:leggiUltimiOperatori()}))
+  const [boardTransfer,setBoardTransfer]=useState(()=>readBoardTransfer("interventi"))
+  function insertBoardTransfer(){
+    if(!boardTransfer||String(form.cliente_id)!==boardTransfer.clienteId||saving||inserendoMateriali)return
+    if(!window.confirm("Inserire i materiali dei quadri selezionati, sommando quelli già presenti?"))return
+    aggiungiMaterialiGuidati(boardTransfer.rows,true)
+    clearBoardTransfer();setBoardTransfer(null)
+  }
   // Ponte Sonepar: ricezione in anteprima, nessuna scrittura automatica nel database.
   const [soneparPreview,setSoneparPreview]=useState(null)
   const [soneparMessage,setSoneparMessage]=useState("")
@@ -3186,6 +3194,12 @@ export default function InterventiPage({incorporato=false, interventoId=null, da
               )}
             </div>
 
+            {boardTransfer&&<div style={{background:"#e8f1fa",border:"1px solid #b9d1e6",padding:12,borderRadius:8}}>
+              <b>DISTINTA QUADRI · {boardTransfer.cliente} · {boardTransfer.rows.length} materiali</b>
+              <p>Seleziona il cliente corrispondente e conferma per inserire la distinta nell'intervento aperto.</p>
+              <button type="button" disabled={String(form.cliente_id)!==boardTransfer.clienteId||saving||inserendoMateriali} onClick={insertBoardTransfer}>INSERISCI MATERIALI QUADRI</button>
+              <button type="button" onClick={()=>{clearBoardTransfer();setBoardTransfer(null)}}>ANNULLA</button>
+            </div>}
             <button type="button" disabled={!form.cliente_id||saving||inserendoMateriali} onClick={()=>apriRicercaMateriali("all")} style={{...materialeSceltaButton,background:"#143449",color:"white",width:"100%",margin:"10px 0",minHeight:50}}>RICERCA MATERIALI · TUTTE LE FONTI</button>
             {messaggioRicercaGuidata&&<div role="status" style={{padding:10,color:"#176348",fontWeight:650}}>{messaggioRicercaGuidata}</div>}
             {showRicercaGuidata&&<RicercaGuidata220 key={soneparTarget+"|"+ambitoRicercaGuidata} initialScope={ambitoRicercaGuidata} disabled={!form.cliente_id||saving||inserendoMateriali} existing={form.materiali} onInsert={aggiungiMaterialiGuidati} onClose={()=>setShowRicercaGuidata(false)}/>}

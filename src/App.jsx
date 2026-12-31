@@ -8,6 +8,8 @@ import ArchivioMaterialiPage from "./pages/ArchivioMaterialiPage"
 import BollettinoPage from "./pages/BollettinoPage"
 import CalendarMonth from "./components/calendar/CalendarMonth"
 import QuadriStudio from "./pages/QuadriStudio"
+import Preventivi220 from "./pages/Preventivi220"
+import SoneparAssistita from "./pages/SoneparAssistita"
 import ClientiPage from "./pages/ClientiPage"
 import FatturePage from "./pages/FatturePage"
 import StoricoFatturePage from "./pages/StoricoFatturePage"
@@ -141,6 +143,7 @@ function Menu() {
     if (menuAperto === "materiali") {
       return (
         <div style={subMenuBar}>
+          {btn("/sonepar", "Sonepar · Importazione assistita", "↔")}
           {btn("/bolle", "Bolle", "📥")}
           {btn("/carrelli", "Carrelli", "🛒")}
           {btn("/carrelli-personalizzati", "CARRELLI PERSONALIZZATI", "🗂️")}
@@ -172,6 +175,7 @@ function Menu() {
         {capitolo("interventi", "Interventi", "🧾")}
         {capitolo("punti_luce", "Punti Luce", "💡")}
         {btn("/quadri", "Quadri 220V", "⚡")}
+        {btn("/preventivi", "Preventivi", "🧾")}
 
         {capitolo("anagrafiche", "Anagrafiche", "👤")}
         {capitolo("materiali", "Materiali", "📦", true)}
@@ -199,6 +203,8 @@ export default function App() {
         <Routes>
           <Route path="/" element={<CalendarMonth />} />
           <Route path="/quadri" element={<QuadriStudio />} />
+          <Route path="/preventivi" element={<Preventivi220 />} />
+          <Route path="/sonepar" element={<SoneparAssistita />} />
           <Route path="/interventi" element={<InterventiPage />} />
           <Route path="/punti-luce" element={<PuntiLucePage />} />
           <Route path="/punti-luce-note-clienti" element={<PuntiLuceNoteClientiPage />} />

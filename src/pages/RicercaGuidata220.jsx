@@ -6,7 +6,7 @@ import {scopes,scopeLabel,materialKey,latestMaterials,makeIndex,filterDocs,docsW
 import Foto220,{haFoto} from "./Foto220"
 import "./RicercaGuidata220.css"
 import {useCatalog,importCatalog220} from "./Catalogo220"
-import {text,norm,cmp,uniq,labels,fromFull,mergeRows,matchQuery,rowMatch,typeMatch,uniqueValues,typesOf,guessFamily,fieldsFor} from "./ricercaAdattiva220"
+import {text,norm,cmp,uniq,labels,fromFull,mergeRows,matchQuery,rowMatch,typeMatch,uniqueValues,typesOf,guessFamily,fieldsFor,matchingFamilies} from "./ricercaAdattiva220"
 
 const SITE="https://catalogo-220v-ambienti-nsefj7.riky-maryv.chatgpt.site"
 const STORAGE="220v.guidedCatalog.v1"
@@ -99,9 +99,10 @@ export default function RicercaGuidata220({onInsert,onClose,disabled,existing=[]
   }
   return all
  },[docMode,candidateDocs,index,scope,archive,catalog,currentEnv,currentCart,byId,all])
- const queried=useMemo(()=>base.filter(r=>(!only||r.purchase==='yes')&&matchQuery(r,q)),[base,q,only])
+ const queried=useMemo(()=>base.filter(r=>(!only||r.purchase==='yes')&&matchQuery(r,q)&&(!/^magnetotermic[oi]$/.test(norm(q))||/^magnetotermici\b/i.test(r.family))),[base,q,only])
  const families=useMemo(()=>typesOf(queried),[queried]),automatic=useMemo(()=>guessFamily(q,queried),[q,queried])
  const familyText=familyFilter?.value??automatic
+ const familyOptions=useMemo(()=>matchingFamilies(families,familyText,!!familyFilter?.exact||familyFilter===null),[families,familyText,familyFilter])
  const familyRows=useMemo(()=>queried.filter(r=>!familyText||(familyFilter?.exact||familyFilter===null?norm(r.family)===norm(familyText):typeMatch(r.family,familyText))),[queried,familyText,familyFilter])
  const brandRows=filters.brand?.value?familyRows.filter(r=>rowMatch(r,'brand',filters.brand)):familyRows
  const narrowed=brandRows.length&&typesOf(brandRows).length===1?brandRows:familyRows
@@ -178,7 +179,7 @@ export default function RicercaGuidata220({onInsert,onClose,disabled,existing=[]
      {docFilters.dateFrom&&docFilters.dateTo&&docFilters.dateFrom>docFilters.dateTo&&<p className="rg-muted">La data iniziale deve precedere quella finale.</p>}
      {scope==='carrelli'&&<div className="rg-filter"><label>TIPO CARRELLO<select value={docFilters.cartType} onChange={e=>setDocFilter('cartType',e.target.value)}><option value="">TUTTI</option><option value="fisso">FISSI</option><option value="cliente">CLIENTE / IMPORTATI</option></select></label></div>}
     </div>}
-    {(families.length>1||familyFilter!==null)&&<div className="rg-filter"><label>TIPO DI MATERIALE<input type="search" value={familyText} placeholder="SCRIVI O SCEGLI..." onChange={e=>typeFamily(e.target.value)}/></label><div className="rg-chips">{families.filter(f=>familyFilter===null||familyFilter.exact||typeMatch(f,familyText)).slice(0,expanded.family?undefined:8).map(f=><button type="button" className={'rg-chip'+(norm(familyText)===norm(f)?' rg-active':'')} key={f} onClick={()=>typeFamily(f,true)}>{f}</button>)}{families.length>8&&<button type="button" className="rg-chip" onClick={()=>setExpanded(p=>({...p,family:!p.family}))}>{expanded.family?'MENO':'ALTRI TIPI'}</button>}{familyText&&<button type="button" className="rg-chip" onClick={()=>typeFamily('')}>TUTTI I TIPI</button>}</div></div>}
+    {(families.length>1||familyFilter!==null)&&<div className="rg-filter"><label>TIPO DI MATERIALE<input type="search" value={familyText} placeholder="SCRIVI O SCEGLI..." onChange={e=>typeFamily(e.target.value)}/></label><div className="rg-chips">{familyOptions.slice(0,expanded.family?undefined:8).map(f=><button type="button" className={'rg-chip'+(norm(familyText)===norm(f)?' rg-active':'')} key={f} onClick={()=>typeFamily(f,true)}>{f}</button>)}{familyOptions.length>8&&<button type="button" className="rg-chip" onClick={()=>setExpanded(p=>({...p,family:!p.family}))}>{expanded.family?'MENO':'ALTRI TIPI'}</button>}{familyText&&<button type="button" className="rg-chip" onClick={()=>typeFamily('')}>TUTTI I TIPI</button>}</div></div>}
     {fieldKeys.map(k=>{
      const compatible=familyRows.filter(r=>activeFilters.every(([key,v])=>key===k||rowMatch(r,key,v))),opts=uniqueValues(compatible.map(r=>r.attributes[k])).sort(cmp.compare),typed=filters[k]?.value||'',shown=opts.filter(v=>!typed||rowMatch({attributes:{[k]:v}},k,{value:typed})),list=expanded[k]?shown:shown.slice(0,8)
      if(!opts.length&&!typed)return null;const label=labels[k]||data?.labels?.[k]||k

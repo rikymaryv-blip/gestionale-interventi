@@ -1,5 +1,6 @@
 import Acti9 from "./Acti9"
 import RicercaGuidata220 from "./RicercaGuidata220"
+import {materialKey} from "./fontiMateriali220"
 import { useEffect, useRef, useState } from "react"
 import { supabase } from "../supabaseClient"
 import dayjs from "dayjs"
@@ -88,6 +89,7 @@ export default function InterventiPage({incorporato=false, interventoId=null, da
 
   const [showAltroMat, setShowAltroMat] = useState(false)
   const [showRicercaGuidata, setShowRicercaGuidata] = useState(false)
+  const [ambitoRicercaGuidata, setAmbitoRicercaGuidata] = useState("all")
   const [messaggioRicercaGuidata, setMessaggioRicercaGuidata] = useState("")
   const [interventoAppenaSalvato, setInterventoAppenaSalvato] = useState(false)
 
@@ -149,12 +151,12 @@ export default function InterventiPage({incorporato=false, interventoId=null, da
   useEffect(()=>{setShowRicercaGuidata(false);setMessaggioRicercaGuidata("")},[soneparTarget])
   function aggiungiMaterialiGuidati(rows,merge){
     if(!form.cliente_id||saving||inserendoMateriali)return false
-    const savedCodes=new Set(form.materiali.map(m=>String(m.codice||"").trim().toUpperCase()))
-    const skipped=rows.filter(m=>savedCodes.has(m.codice)).length
+    const savedCodes=new Set(form.materiali.map(materialKey))
+    const skipped=rows.filter(m=>savedCodes.has(materialKey(m))).length
     setForm(prev=>{
       const materiali=[...prev.materiali]
       for(const row of rows){
-        const index=materiali.findIndex(m=>String(m.codice||"").trim().toUpperCase()===row.codice)
+        const index=materiali.findIndex(m=>materialKey(m)===materialKey(row))
         if(index<0)materiali.push({codice:row.codice,descrizione:row.descrizione,quantita:row.quantita})
         else if(merge)materiali[index]={...materiali[index],quantita:Number(materiali[index].quantita||0)+row.quantita}
       }
@@ -2663,54 +2665,18 @@ export default function InterventiPage({incorporato=false, interventoId=null, da
     caricaInterventi()
   }
 
-  function vaiABolle() {
-    if (!editingId) {
-      alert(
-        "Prima salva l'intervento. Dopo il salvataggio potrai importare la bolla direttamente qui."
-      )
-      return
-    }
-
-    navigate(`/bolle?intervento_id=${editingId}`)
-  }
-
-  function vaiACarrelli() {
-    if (!editingId) {
-      alert(
-        "Prima salva l'intervento. Dopo il salvataggio potrai importare il carrello direttamente qui."
-      )
-      return
-    }
-
-    navigate(`/carrelli?intervento_id=${editingId}`)
-  }
-
-  function vaiAPreferiti() {
-    if (!editingId) {
-      alert("Prima salva l'intervento. Dopo il salvataggio potrai scegliere i preferiti direttamente qui.")
-      return
-    }
-
+  function apriRicercaMateriali(ambito="all") {
+    if(!form.cliente_id){alert("Seleziona prima il cliente.");return}
+    if(saving||inserendoMateriali)return
     setShowAltroMat(false)
-    setShowRicercaGuidata(false)
-    setShowPreferitiMat(true)
-    setSearchMat("")
+    setShowPreferitiMat(false)
     setMaterialiSelezionati([])
-    setFornitoriRicerca([])
-    setFornitoreRicercaSelezionato("")
-    setCarrelloRicercaApertoId(null)
-    setPreferitiTipo("bolle")
-
-    const da = dayjs().subtract(2, "day").format("YYYY-MM-DD")
-    const a = dayjs().format("YYYY-MM-DD")
-    setPreferitiDataDa(da)
-    setPreferitiDataA(a)
-    void caricaPreferiti("bolle", da, a)
-
-    setTimeout(() => {
-      materialiSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
-    }, 80)
+    setAmbitoRicercaGuidata(ambito)
+    setShowRicercaGuidata(true)
   }
+  function vaiABolle(){apriRicercaMateriali("bolle")}
+  function vaiACarrelli(){apriRicercaMateriali("carrelli")}
+  function vaiAPreferiti(){apriRicercaMateriali("preferiti")}
 
   async function salva(chiudiDopo = false) {
     if (saving) return
@@ -3220,9 +3186,9 @@ export default function InterventiPage({incorporato=false, interventoId=null, da
               )}
             </div>
 
-            <button type="button" disabled={!form.cliente_id||saving||inserendoMateriali} onClick={()=>{setShowPreferitiMat(false);setShowAltroMat(false);setShowRicercaGuidata(true)}} style={{...materialeSceltaButton,background:"#143449",color:"white",width:"100%",margin:"10px 0",minHeight:50}}>RICERCA GUIDATA · AMBIENTI E CARRELLI</button>
+            <button type="button" disabled={!form.cliente_id||saving||inserendoMateriali} onClick={()=>apriRicercaMateriali("all")} style={{...materialeSceltaButton,background:"#143449",color:"white",width:"100%",margin:"10px 0",minHeight:50}}>RICERCA MATERIALI · TUTTE LE FONTI</button>
             {messaggioRicercaGuidata&&<div role="status" style={{padding:10,color:"#176348",fontWeight:650}}>{messaggioRicercaGuidata}</div>}
-            {showRicercaGuidata&&<RicercaGuidata220 key={soneparTarget} disabled={!form.cliente_id||saving||inserendoMateriali} existing={form.materiali} onInsert={aggiungiMaterialiGuidati} onClose={()=>setShowRicercaGuidata(false)}/>}
+            {showRicercaGuidata&&<RicercaGuidata220 key={soneparTarget+"|"+ambitoRicercaGuidata} initialScope={ambitoRicercaGuidata} disabled={!form.cliente_id||saving||inserendoMateriali} existing={form.materiali} onInsert={aggiungiMaterialiGuidati} onClose={()=>setShowRicercaGuidata(false)}/>}
 
             <div style={{border:"1px solid #b9d1e6",background:"#f5faff",borderRadius:10,padding:12,margin:"10px 0"}}>
               <Acti9 action="Aggiungi" disabled={!form.cliente_id||saving||inserendoMateriali} onPick={(a,quantita)=>{
@@ -3264,7 +3230,7 @@ export default function InterventiPage({incorporato=false, interventoId=null, da
                   >
                     ✏️ Materiale libero
                   </button>
-                  <button type="button" onClick={vaiAPreferiti} style={materialeSceltaButton}>
+                  <button type="button" onClick={()=>apriRicercaMateriali("all")} style={materialeSceltaButton}>
                     🔎 Cerca materiali
                   </button>
                 </div>

@@ -1,0 +1,58 @@
+import {text,norm,uniq,cmp,enrich,matchQuery} from './ricercaAdattiva220'
+
+export const scopes=[['all','TUTTO'],['bolle','BOLLE'],['carrelli','CARRELLI'],['preferiti','PREFERITI'],['catalogo','CATALOGO']]
+export const scopeLabel=Object.fromEntries(scopes)
+export const materialKey=(r)=>{
+ const code=text(r?.code??r?.codice).toUpperCase(),desc=text(r?.description??r?.descrizione)
+ return code&&code!=='BOLLA'?'COD:'+code:code==='BOLLA'?'':'DES:'+norm(desc)
+}
+const validMaterial=r=>materialKey(r)!==''&&materialKey(r)!=='DES:'
+// Sigle Sonepar già riconosciute nel catalogo 220V. Per le altre si usa il produttore effettivo del catalogo/listino.
+const knownBrands={VIW:'Vimar',SNR:'Schneider Electric',EAO:'Eaton',BTI:'BTicino',CMC:'CAME',CEM:'Cembre',LEG:'Legrand',GEW:'Gewiss',PHL:'Philips',FIS:'Fischer',FSC:'Fischer',FIN:'Finder',LDV:'Ledvance',HIK:'Hikvision',ITW:'Italweber',QBX:'Qubix',PAL:'Palazzoli',BEG:'Beghelli',AVE:'AVE',ABB:'ABB',LOV:'Lovato',OBO:'OBO Bettermann',THE:'Theben',DDR:'Delta Dore',HAG:'Hager',PHC:'Phoenix Contact',ORB:'Orbis',TCI:'TCI',BYD:'BYD',DEH:'DEHN',WAG:'Wago',PMP:'PM Flex'}
+export const sourceType=f=>f.tipo==='carrello'?'carrelli':'bolle'
+export const docName=f=>text(f.nome_carrello)||text(f.nome)|| (f.numero_ddt?'DDT '+text(f.numero_ddt):f.numero_ordine?'ORDINE '+text(f.numero_ordine):'SENZA TITOLO')
+export const docDate=f=>text(f.data).slice(0,10)
+const created=f=>text(f.created_at)||docDate(f)
+export const byImport=(a,b)=>created(b).localeCompare(created(a))||text(b.id).localeCompare(text(a.id))
+const byDate=(a,b)=>docDate(b).localeCompare(docDate(a))||byImport(a,b)
+const orderLine=(a,b)=>(a.ordine==null?Number.MAX_SAFE_INTEGER:Number(a.ordine))-(b.ordine==null?Number.MAX_SAFE_INTEGER:Number(b.ordine))||text(a.id).localeCompare(text(b.id))
+export const lineItem=r=>({key:materialKey(r),code:text(r.codice??r.code).toUpperCase(),description:text(r.descrizione??r.description),originalQty:r.quantita,ordine:r.ordine,id:r.id})
+export function makeArchive(headers,lines,prefs){
+ const byDoc=new Map();for(const line of lines){if(!validMaterial(line))continue;const id=text(line.bolla_id);if(!byDoc.has(id))byDoc.set(id,[]);byDoc.get(id).push(lineItem(line))}
+ const documents=headers.map(h=>({...h,kind:sourceType(h),title:docName(h),creator:text(h.creatore_carrello),typeCart:/^\[220V:(CLIENTE|IMPORTAZIONE|IMPORTATA)\] /.test(text(h.descrizione_ricerca))?'cliente':'fisso',items:(byDoc.get(text(h.id))||[]).sort(orderLine)})).filter(d=>d.items.length).sort(byDate)
+ const favorites=[...prefs].sort((a,b)=>text(b.ultimo_utilizzo).localeCompare(text(a.ultimo_utilizzo))).filter(validMaterial).map(lineItem)
+ return {documents,favorites}
+}
+export function latestMaterials(archive,n=50){
+ const out=[],seen=new Set();for(const doc of archive.documents.filter(d=>d.kind==='bolle').sort(byImport)){for(const line of doc.items){if(seen.has(line.key))continue;seen.add(line.key);out.push({line,doc});if(out.length>=n)return out}}return out
+}
+function inferredType(d){const t=norm(d);if(/^cap[io]cord|^puntalin/.test(t))return 'Capicorda';if(/^lampadin|corepro led|goccia led|ledbulb/.test(t))return 'Lampadine LED';if(/magnetoterm.*differenz/.test(t))return 'Magnetotermici differenziali';if(/magnetoterm/.test(t))return 'Magnetotermici modulari';if(/^(?:tubo|guaina).*corrugat|^tubo flex/.test(t))return 'Tubi corrugati';if(/^tubo rigid/.test(t))return 'Tubi rigidi';if(/^pressacav/.test(t))return 'Pressacavi';if(/^scatol/.test(t))return 'Scatole, cassette e derivazione';return 'Da verificare'}
+export function makeIndex(catalog,archive,brands=new Map()){
+ const records=new Map(),origins=new Map(),aliases=new Map(),prefixes=new Map()
+ for(const row of catalog){const k=materialKey(row);if(!k||k==='DES:')continue;records.set(k,{...row,key:k});origins.set(k,new Set(['catalogo']));aliases.set(k,new Set([row.search]));const p=row.code.slice(0,3),b=text(row.brand);if(b&&!/\(sigla\)|verificare|non indicato/i.test(b)&&p.length===3){if(!prefixes.has(p))prefixes.set(p,new Set());prefixes.get(p).add(b)}}
+ const foundBrand=line=>{const code=line.code,prefix=code.slice(0,3),c=prefixes.get(prefix);return text(brands.get(code))||knownBrands[prefix]||(c?.size===1?[...c][0]:'')}
+ function add(line,origin){
+  const k=line.key;let r=records.get(k);const brand=foundBrand(line)
+  if(!r){r=enrich({id:'fonte:'+k,key:k,code:line.code,description:line.description||line.code,brand,group:'',manufacturer:'',type:inferredType(line.description),purchase:'unknown',unit:'',photo:'',attributes:{},fields:[]});records.set(k,r);origins.set(k,new Set());aliases.set(k,new Set())}
+  origins.get(k).add(origin);aliases.get(k).add(norm([line.code,line.description,brand].join(' ')))
+  if(origin==='bolle')r.purchase='yes'
+  if((!r.brand||/\(sigla\)|verificare|non indicato/i.test(r.brand))&&brand){r.brand=brand;r.attributes={...r.attributes,brand};if(!r.fields.includes('brand'))r.fields=['brand',...r.fields]}
+ }
+ // La descrizione di una riga non catalogata è la più recentemente importata, non una scelta casuale.
+ for(const doc of [...archive.documents].sort(byImport))for(const line of doc.items)add(line,doc.kind)
+ for(const line of archive.favorites)add(line,'preferiti')
+ for(const [key,r] of records){const src=[...origins.get(key)];const joined=norm([r.search,...aliases.get(key)].join(' '));records.set(key,{...r,key,origins:src,search:joined})}
+ return records
+}
+export const textMatch=(value,query)=>{const a=norm(value);return norm(query).split(' ').every(s=>a.includes(s))}
+export function filterDocs(docs,scope,{name='',creator='',dateFrom='',dateTo='',cartType=''}={}){
+ return docs.filter(d=>d.kind===scope&&textMatch([d.title,d.nome,d.nome_carrello,d.numero_ddt,d.numero_ordine,d.descrizione_ricerca,d.insieme_carrello,d.categoria_carrello].join(' '),name)&&textMatch(d.creator,creator)&&(!dateFrom||docDate(d)>=dateFrom)&&(!dateTo||(docDate(d)&&docDate(d)<=dateTo))&&(!cartType||d.kind!=='carrelli'||d.typeCart===cartType))
+}
+export function docsWithMatches(docs,allowed){
+ return docs.map(doc=>({...doc,matches:doc.items.filter(r=>allowed.has(r.key))})).filter(doc=>doc.matches.length)
+}
+export function rowsForDocs(docs,index){
+ const keys=new Set();const out=[];for(const doc of docs)for(const item of doc.items){if(keys.has(item.key))continue;const row=index.get(item.key);if(!row)continue;keys.add(item.key);out.push(row)}return out
+}
+export function filterByQuery(rows,q){return rows.filter(r=>matchQuery(r,q))}
+export function sortByLabels(values){return uniq(values.filter(Boolean)).sort(cmp.compare)}

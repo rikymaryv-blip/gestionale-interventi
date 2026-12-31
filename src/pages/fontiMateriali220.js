@@ -25,23 +25,36 @@ export function makeArchive(headers,lines,prefs){
  return {documents,favorites}
 }
 // Catalog families are saved in the database; references are the original document and line IDs.
+export function gateMotorType(description,code=''){
+ const d=norm(description)
+ if(/interrat|underg|\bfrog(?:-x)?\b|superfrog/.test(d))return 'INTERRATI'
+ if(/articol|\b(?:ferni|stylo|fast70)\b/.test(d))return 'A BRACCIO ARTICOLATO (A LIBRO)'
+ if(/telescop|\bats\d*/.test(d))return 'TELESCOPICI'
+ if(/scorrevo|sliding|\b(?:bxv|bkv|bks|bkx|bx)\d|^cmc801ms-/i.test(d+' '+code)||/^CMC801MS-/i.test(code))return 'SCORREVOLI'
+ if(/piston|battente|\b(?:axo|axi|ati|krono)\b/.test(d))return 'A PISTONE / BATTENTE'
+ return 'ALTRI / DA VERIFICARE'
+}
 export function catalogFromArchive(archive,safePhoto){
  const envs=new Map(),rows=[]
  for(const doc of archive.documents.filter(isCatalogDoc)){
   const name=text(doc.insieme_carrello)||'CATALOGO', id='db:'+name
   if(!envs.has(id))envs.set(id,{id,name,carts:[]})
-  const env=envs.get(id),cart={id:'db:'+doc.id,name:doc.title,ids:[]}
+  const env=envs.get(id),carts=new Map()
+  const split=name==='MOTORI CANCELLO'&&doc.title==='CAME - MOTORI',kit=name==='MOTORI CANCELLO'&&doc.title==='CAME - KIT'
   const metadata=new Map((Array.isArray(doc.raw_json?.archivio_220v)?doc.raw_json.archivio_220v:[]).map(r=>[text(r.code).toUpperCase(),r]))
   const chapter=name.match(/^\d+\b/)?.[0]||'db'
   for(const line of doc.items){
    if(!line.code)continue
-   const m=metadata.get(line.code)||{},brand=text(m.brand)||(name==='MOTORI CANCELLO'?'CAME':'')
-   const id=chapter+':db:'+line.id,group=name+' · '+doc.title
+   const m=metadata.get(line.code)||{},brand=text(m.brand)||(name==='MOTORI CANCELLO'&&doc.title.startsWith('CAME - ')?'CAME':'')
+   const motorType=(split||kit)?gateMotorType(line.description,line.code):''
+   const cartName=split?'MOTORI '+motorType:doc.title
+   if(!carts.has(cartName))carts.set(cartName,{id:'db:'+doc.id+(split?':'+motorType:''),name:cartName,ids:[]})
+   const cart=carts.get(cartName),id=chapter+':db:'+line.id,group=name+' · '+cartName
    const purchase=m.purchased==='Già acquistato'?'yes':m.purchased==='Non acquistato'?'no':'unknown'
-   rows.push({id,code:line.code,description:line.description||line.code,brand,group,manufacturer:text(m.manufacturer_code),type:doc.title,purchase,unit:text(m.unit),multiplier:text(m.multiplier),photo:safePhoto(m.photo),attributes:{brand,device:doc.title},fields:[]})
+   rows.push({id,code:line.code,description:line.description||line.code,brand,group,manufacturer:text(m.manufacturer_code),type:cartName,purchase,unit:text(m.unit),multiplier:text(m.multiplier),photo:safePhoto(m.photo),attributes:{...(m.attributes||{}),brand,device:doc.title,...(motorType?{type:motorType}:{})},fields:[]})
    cart.ids.push(id)
   }
-  if(cart.ids.length)env.carts.push(cart)
+  env.carts.push(...[...carts.values()].filter(c=>c.ids.length))
  }
  return {rows,envs:[...envs.values()].filter(e=>e.carts.length).sort((a,b)=>cmp.compare(a.name,b.name))}
 }

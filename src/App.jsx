@@ -25,6 +25,7 @@ import TestCantieri from "./TestCantieri"
 // NUOVI
 import StoricoInterventiPage from "./pages/StoricoInterventiPage"
 import CarrelliPage from "./pages/CarrelliPage"
+import RicercaGuidata220 from "./pages/RicercaGuidata220"
 import CarrelliPersonalizzatiPage from "./pages/CarrelliPersonalizzatiPage"
 import PreferitiPage from "./pages/PreferitiPage"
 import OreOperatoriExcelPage from "./pages/OreOperatoriExcelPage"
@@ -145,6 +146,7 @@ function Menu() {
         <div style={subMenuBar}>
           {btn("/sonepar", "Sonepar · Importazione assistita", "↔")}
           {btn("/bolle", "Bolle", "📥")}
+          {btn("/catalogo", "CATALOGO", "📁")}
           {btn("/carrelli", "Carrelli", "🛒")}
           {btn("/carrelli-personalizzati", "CARRELLI PERSONALIZZATI", "🗂️")}
           {btn("/archivio-materiali", "Archivio materiali", "🔎")}
@@ -188,6 +190,11 @@ function Menu() {
 }
 
 // APP
+function CatalogoLavoroPage(){
+  const navigate=useNavigate()
+  return <RicercaGuidata220 initialScope="catalogo" onClose={()=>navigate('/')} />
+}
+
 export default function App() {
   return (
     <Router>
@@ -223,6 +230,7 @@ export default function App() {
           <Route path="/storico" element={<InterventiStorico />} />
           <Route path="/ore-mese" element={<OreMesePage />} />
           <Route path="/bolle" element={<BolleUploadPage />} />
+          <Route path="/catalogo" element={<CatalogoLavoroPage />} />
           <Route path="/carrelli" element={<CarrelliPage />} />
           <Route path="/carrelli-personalizzati" element={<CarrelliPersonalizzatiPage />} />
           <Route path="/preferiti" element={<PreferitiPage />} />

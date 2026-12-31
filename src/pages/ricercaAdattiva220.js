@@ -3,8 +3,13 @@ export const text=v=>String(v??'').trim()
 export const norm=v=>text(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/(\d)[.,](?=\d)/g,'$1.').replace(/mm\s*[²2]|mmq/g,'mm2').replace(/\s+/g,' ')
 export const uniq=a=>[...new Set(a)]
 export const cmp=new Intl.Collator('it',{numeric:true,sensitivity:'base'})
-export const labels={brand:'Produttore',diameter:'Diametro',color:'Colore',modules:'Moduli',size:'Dimensioni',type:'Tipologia',series:'Serie',current:'Corrente (A)',poles:'Numero poli',icn:'Potere di interruzione (kA)',diff:'Classe differenziale',sensitivity:'Sensibilità',section:'Sezione (mm²)',hole:'Foro (mm)',kelvin:'Colore luce (K)',watts:'Potenza (W)',lumens:'Resa luminosa (lm)',socket:'Attacco',dimmer:'Dimmerabile',voltage:'Tensione',ip:'Grado IP',curve:'Curva',mounting:'Montaggio',material:'Materiale',length:'Lunghezza',cores:'Numero conduttori',thread:'Filettatura',cableRange:'Diametro cavo',threadtype:'Tipo filettatura'}
+export const labels={brand:'Produttore',diameter:'Diametro',color:'Colore',modules:'Moduli',size:'Dimensioni',type:'Tipologia',series:'Serie',current:'Corrente (A)',poles:'Numero poli',icn:'Potere di interruzione (kA)',diff:'Classe differenziale',sensitivity:'Sensibilità',section:'Sezione (mm²)',hole:'Foro (mm)',kelvin:'Colore luce (K)',watts:'Potenza (W)',lumens:'Resa luminosa (lm)',socket:'Attacco',dimmer:'Dimmerabile',voltage:'Tensione',ip:'Grado IP',curve:'Curva',mounting:'Montaggio',material:'Materiale',length:'Lunghezza',cores:'Numero conduttori',thread:'Filettatura',cableRange:'Diametro cavo',threadtype:'Tipo filettatura',gateWeight:'Peso cancello',leafLength:'Lunghezza anta',frequency:'Frequenza radio',encoder:'Encoder',control:'Tipo comando'}
 const profiles={
+ 'Motori cancello':['brand','type','series','voltage','leafLength','gateWeight','encoder'],
+ 'Kit cancello':['brand','type','series','voltage','leafLength','gateWeight','encoder'],
+ 'Comandi cancello':['brand','type','frequency','voltage','mounting','control'],
+ 'Protezioni cancello':['brand','type','voltage','mounting','length'],
+ 'Schede cancello':['brand','type','frequency','voltage'],
  'Capicorda':['section','hole'],
  'Lampadine e sorgenti':['socket','watts','lumens','kelvin','dimmer','brand'],
  'Magnetotermici modulari':['brand','series','current','poles','curve','icn','modules'],
@@ -30,6 +35,13 @@ const profiles={
 const chapters={1:'Terre',2:'Tubi corrugati',3:'Scatole di derivazione',4:'Scatole da frutto',5:'Fissaggio e consumo',6:'Scatole di derivazione',7:'Tubi rigidi',8:'Centralini',9:'Scatole per centralini',10:'Raccorderia',11:'Raccorderia',12:'Pressacavi',13:'Clips fissatubo',14:'Magnetotermici modulari',15:'Magnetotermici modulari',17:'Lampadine e sorgenti',18:'Sezionatori',19:'Fusibili',21:'Contattori',23:'Temporizzatori',24:'Orologi',25:'Morsetti',26:'Morsetti',27:'Capicorda',29:'Relè passo-passo',31:'Pettini',36:'Cavidotti',41:'Cavi'}
 export function familyOf(row){
  const d=norm(row.description),t=norm(row.type||row.group),device=norm(row.attributes?.device), chapter=String(row.id||'').split(':')[0]
+ if(/motori cancello|came - (?:motori|kit|comandi|protezioni|schede)/.test(norm(row.group))){
+  if(/\bkit\b/.test(t))return 'Kit cancello'
+  if(/comandi/.test(t))return 'Comandi cancello'
+  if(/protezioni/.test(t))return 'Protezioni cancello'
+  if(/schede/.test(t))return 'Schede cancello'
+  return 'Motori cancello'
+ }
  if(chapter==='16'){
   if(/blocc|vigi/.test(device))return 'Blocchi differenziali associabili'
   if(/puro|salvavita/.test(device))return 'Differenziali puri'
@@ -74,10 +86,21 @@ function extract(row,technical=[]){
  add(a,'brand',row.brand);add(a,'series',row.series)
  add(a,'type',tech('tipologia'));add(a,'material',tech('materiale','materiale del corpo'));add(a,'color',tech('colore','colore del corpo','colore del rivestimento'))
  add(a,'ip',tech('grado di protezione (ip)')||s.match(/\bIP\s*\d{2}\b/i)?.[0]);add(a,'mounting',tech('tipo di montaggio'))
- add(a,'current',dimensions(tech('corrente nominale','intensita di corrente iec'),'A'));add(a,'voltage',dimensions(tech('tensione nominale','tensione secondo en 60309-2'),'V'))
+ add(a,'current',dimensions(tech('corrente nominale','intensita di corrente iec'),'A'));add(a,'voltage',dimensions(tech('tensione nominale','tensione secondo en 60309-2'),'V')||d.match(/\b\d{1,4}\s*[-–]\s*\d{1,4}\s*V(?:AC|DC|CA|CC)?\b/i)?.[0].toUpperCase()||[...d.matchAll(/\b(\d{1,4}(?:[.,]\d+)?)\s*V(?:AC|DC|CA|CC)?\b/gi)].map(m=>m[1].replace(',','.')+' V').filter((v,i,arr)=>arr.indexOf(v)===i).join(' / '))
  add(a,'poles',tech('numero di poli (totale)','numero di poli')||s.match(/\b[1-4]\s*P\s*\+\s*N\b|\b[1-4]P\b/i)?.[0]);add(a,'curve',tech('caratteristica di intervento'));add(a,'diff',tech('tipo di corrente di guasto'));add(a,'sensitivity',dimensions(tech('corrente di guasto nominale'),'A'))
  add(a,'modules',tech('numero moduli din','numero dei moduli in orizzontale (per costruzione modulare)')||row.modules||explicit(/\b(\d+(?:-\d+)?)\s*MOD(?:ULI)?\b/i));add(a,'length',dimensions(tech('lunghezza'),'mm'))
  add(a,'section',dimensions(tech('sezione nominale','sezione nominale del conduttore','sezione conduttore collegabile unifilare'),'mm²')||explicit(/\b(?:SEZ\.?\s*)?(\d+(?:[.,]\d+)?(?:\s*-\s*\d+(?:[.,]\d+)?)?)\s*(?:MMQ|MM²|MM2)\b/i,'mm²'));add(a,'cores',tech('numero di fili'))
+ if(/cancello$/.test(f)){
+  add(a,'type',row.type);add(a,'frequency',explicit(/\b(\d+(?:[.,]\d+)?)\s*MHZ\b/i,'MHz',d))
+  add(a,'mounting',/\b(?:INCASSO|INCASS)\b/i.test(d)?'Incasso':/\b(?:ESTERNO|EXT)\b/i.test(d)?'Esterno':'')
+  add(a,'control',/ROLLING CODE/i.test(d)?'Rolling code':/COD(?:ICE)?\.?\s*FISSO/i.test(d)?'Codice fisso':'')
+  if(f==='Motori cancello'||f==='Kit cancello'){
+   add(a,'gateWeight',explicit(/\b(\d+(?:[.,]\d+)?)\s*KG\b/i,'kg',d))
+   add(a,'leafLength',explicit(/\b(\d+(?:[.,]\d+)?)\s*M\b/i,'m',d))
+   add(a,'encoder',/\bENC(?:ODER)?\b/i.test(d)?'Presente':'')
+   add(a,'series',d.match(/\b(FROG-X|SUPERFROG|FROG|ATS|ATI|AXO|AXI|FAST70|FERNI|STYLO|KRONO|EMEGA|BXV|BKV|BKS|BKX|BX|BY|VER)(?=\b|\d)/i)?.[1]?.toUpperCase())
+  }
+ }
  if(f==='Capicorda'){
   add(a,'section',explicit(/\bSEZ\.?\s*(\d+(?:[.,]\d+)?)/i,'mm²'))
   add(a,'hole',dimensions(tech('diametro del foro','diametro foro','diametro del foro di fissaggio'),'mm')||explicit(/\b(?:VITE|FORO|OCCHIELLO)\s*(?:M|Ø)?\s*(\d+(?:[.,]\d+)?)(?:\s*MM)?\b/i,'mm')||explicit(/[-/]M(\d+(?:[.,]\d+)?)$/i,'mm',row.code))
@@ -120,4 +143,4 @@ export const typeMatch=(family,q)=>valueMatch(family+' '+(aliases[family]||''),q
 export const uniqueValues=values=>[...new Map(values.filter(v=>text(v)).map(v=>[norm(v),v])).values()]
 export const typesOf=rows=>uniq(rows.map(r=>r.family)).sort(cmp.compare)
 export function guessFamily(q,rows){const n=norm(q),families=typesOf(rows);if(families.length===1)return families[0];const choices=[[/\bcap[io]cord\w*|\bpuntalin\w*/,'Capicorda'],[/\blampadin\w*|\b(?:e14|e27|e40|gu10|gu5[.,]3|g9|g4|r7s)\b/,'Lampadine e sorgenti'],[/\bpressacav\w*/,'Pressacavi'],[/\b(?:tubo flex|corrugat\w*)/,'Tubi corrugati'],[/\bmagnetotermic\w*.*differenzial/,'Magnetotermici differenziali'],[/\bmagnetotermic\w*/,'Magnetotermici modulari']];return choices.find(([re,f])=>re.test(n)&&families.includes(f))?.[1]||''}
-export function fieldsFor(rows){const f=typesOf(rows);if(f.length!==1)return rows.some(r=>text(r.attributes.brand))?['brand']:[];return (profiles[f[0]]||uniq(['brand',...rows.flatMap(r=>r.fields)])).filter(k=>rows.some(r=>text(r.attributes[k])))}
+export function fieldsFor(rows,scoped=false){const f=typesOf(rows);if(scoped)return uniq(['brand',...f.flatMap(k=>profiles[k]||[]),...rows.flatMap(r=>[...r.fields,...Object.keys(r.attributes)])]).filter(k=>k!=='device'&&rows.some(r=>text(r.attributes[k])));if(f.length!==1)return rows.some(r=>text(r.attributes.brand))?['brand']:[];return (profiles[f[0]]||uniq(['brand',...rows.flatMap(r=>r.fields)])).filter(k=>k!=='device'&&rows.some(r=>text(r.attributes[k])))}

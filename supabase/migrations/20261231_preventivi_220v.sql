@@ -26,7 +26,7 @@ create or replace function public.importa_sonepar_assistita(p_doc jsonb,p_rows j
 returns text language plpgsql security invoker set search_path=public as $$
 declare docid uuid; k text; r jsonb; tipo_doc text:=p_doc->>'tipo'; 
 begin
- if tipo_doc is null or tipo_doc not in ('bolla','carrello') or jsonb_typeof(p_rows)<>'array' or jsonb_array_length(p_rows) not between 1 and 1500 then raise exception 'Documento non valido'; end if;
+ if tipo_doc is null or tipo_doc not in ('bolla','carrello') or coalesce(jsonb_typeof(p_rows),'')<>'array' or coalesce(jsonb_array_length(p_rows),0) not between 1 and 1500 then raise exception 'Documento non valido'; end if;
  if tipo_doc='bolla' then
   if coalesce(p_doc->>'numero_ordine','')='' or coalesce(p_doc->>'numero_ddt','')='' then raise exception 'Ordine e DDT obbligatori'; end if;
   k:='bolla:'||(p_doc->>'numero_ordine')||':'||(p_doc->>'numero_ddt');

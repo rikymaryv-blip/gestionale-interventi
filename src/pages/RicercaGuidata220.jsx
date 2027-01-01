@@ -145,7 +145,7 @@ function makeWorkCatalog(config,envs,byId,index,stock,showUnverified){
  }
  return result
 }
-function WorkMenu({config,setConfig,catalog,choice,onChoose,showUnverified,setShowUnverified,stock,note}){
+function WorkMenu({config,setConfig,catalog,index,choice,onChoose,showUnverified,setShowUnverified,stock,note}){
  const [open,setOpen]=useState({}),[sub,setSub]=useState({}),[manage,setManage]=useState(false),[name,setName]=useState(''),[adding,setAdding]=useState(''),[newFamily,setNewFamily]=useState(''),[plans,setPlans]=useState('')
  const changeGroups=fn=>setConfig(old=>({...old,groups:fn(old.groups)}))
  const findGroup=config.groups.find(g=>g.id===adding)
@@ -160,7 +160,31 @@ function WorkMenu({config,setConfig,catalog,choice,onChoose,showUnverified,setSh
  const heading={flex:'1 1 190px',textAlign:'left',minHeight:46,whiteSpace:'normal'}
  const label={fontWeight:650,fontSize:13}
  const field={width:'100%',padding:10,border:'1px solid #c5d5dd',borderRadius:6,margin:'5px 0',font:'inherit'}
- const seriesDetail=(id)=>id==='17'?SERIES_TYPES:id==='23'?['COMANDI QUID','RELÈ','MODULI','ACCESSORI']:id==='24'?IOT_TYPES:BYME_TYPES
+ 
+// Le tipologie delle serie vengono riconosciute dalla descrizione reale, non dal titolo del carrello.
+function seriesDeviceMatches(row,type){
+ const d=norm(row?.description), command=/\b(?:interruttor|deviator|invertitor|pulsant|comando|meccanismo|commutator)/.test(d);
+ const rules={
+ 'INTERRUTTORI':/\binterruttor/,'DEVIATORI':/\bdeviator/,'INVERTITORI':/\binvertitor/,'PULSANTI':/\bpulsant/,
+ 'COMANDI ASSIALI':/\bassial/,'COMANDI ALLINEATI':/\ballineat/,
+ 'PRESE ELETTRICHE':/\bpresa\b.*(?:2p|10a|16a|schuko|universale|p11|p17|p30)/,
+ 'PRESE TV/SAT':/\bpresa\b.*(?:\btv\b|\bsat\b|coassial)/,'PRESE RJ45':/\brj45\b/,
+ 'SPIE':/\bspia|\bspie/,'TAPPI':/\bcoprifor|\btappo/,'COPRITASTI':/\btast[oi]\b|copritast/,
+ 'SUPPORTI':/\bsupport/,'PLACCHE STANDARD':/\bplacc[ah]/,'PLACCHE UP':/\bplacc[ah].*\bup\b/,
+ 'COMANDI QUID':/\bquid\b/,'COMANDI ON/OFF':/\b(?:interruttor|comando elettr|comando on)/,
+ 'COMANDI TAPPARELLE':/\btapparell/,'DIMMER':/\bdimmer/,'ATTUATORI E RELÈ':/\battuat|\brele\b/,
+ 'ATTUATORI':/\battuat/,'RELÈ':/\brele\b/,'PRESE':/\bpresa\b/,'TERMOSTATI':/\btermostat/,
+ 'GATEWAY':/\bgateway/,'COMANDI WIRELESS':/\bwireless|\bradio\b/,'CENTRALI E GATEWAY':/\bcentral|\bgateway/,
+ 'ALIMENTATORI':/\balimentat/,'COMANDI SCENARI':/\bscenar/,'MODULI I/O':/\bmodul.*(?:in\/out|i\/o|ingress|uscit)/,
+ 'MODULI':/\bmodul/,'TERMOSTATI E SONDE':/\btermostat|\bsond/,'SENSORI':/\bsensor|\brivelator/,
+ 'CONTROLLO CARICHI':/\bcarichi/,'MISURATORI':/\bmisurator|\bcontator/,'TOUCH SCREEN':/\btouch\s*screen/,
+ 'INTERFACCE':/\binterfac/,'ACCESSORI':/\baccessor|\badattator|\bpassacavo|\bcalotta|\bserracavo/
+ };
+ if(type==='PLACCHE STANDARD'&&/\bup\b/.test(d))return false;
+ if(['COMANDI ASSIALI','COMANDI ALLINEATI'].includes(type)&&!command)return false;
+ return !!rules[type]?.test(d);
+}
+const seriesDetail=(id)=>id==='17'?SERIES_TYPES:id==='23'?['COMANDI QUID','RELÈ','MODULI','ACCESSORI']:id==='24'?IOT_TYPES:BYME_TYPES
  return <div style={panel}>
   <div className="rg-title"><h3>AMBIENTI DI LAVORO</h3><span className="rg-count">{config.groups.length} AMBIENTI · {catalog.size} FAMIGLIE</span></div>
   <div className="rg-tools"><button type="button" className="rg-btn rg-light" onClick={()=>setManage(v=>!v)}>{manage?'CHIUDI GESTIONE':'GESTISCI AMBIENTI'}</button><button type="button" className="rg-btn rg-light" onClick={()=>onChoose(null)}>TUTTO IL CATALOGO</button><a className="rg-btn rg-light" href="https://www.sonepar.it/" target="_blank" rel="noopener noreferrer">APRI SONEPAR</a></div>
@@ -175,12 +199,13 @@ function WorkMenu({config,setConfig,catalog,choice,onChoose,showUnverified,setSh
    <div style={line}><button type="button" className="rg-btn rg-light" aria-expanded={!!open[g.id]} onClick={()=>setOpen(p=>({...p,[g.id]:!p[g.id]}))} style={heading}>{open[g.id]?'▾':'▸'} {String(i+1).padStart(2,'0')} · {g.name}</button><span className="rg-muted">{g.ids.length} FAMIGLIE</span>{manage&&<><button type="button" className="rg-btn" onClick={()=>renameGroup(g)}>RINOMINA</button><button type="button" className="rg-btn" onClick={()=>{if(confirm('Rimuovere l’ambiente? I materiali e i sottoambienti non saranno eliminati.'))changeGroups(v=>v.filter(x=>x.id!==g.id))}}>RIMUOVI</button></>}</div>
    {open[g.id]&&<div style={{paddingLeft:10}}>
     {g.ids.map(id=>{const f=catalog.get(id);if(!f)return null;const token=g.id+':'+id;return <div key={id} style={{borderBottom:'1px solid #edf1f3',padding:'5px 0'}}>
-     <div style={line}><button type="button" className="rg-btn rg-light" style={heading} aria-expanded={!!sub[token]} onClick={()=>setSub(p=>({...p,[token]:!p[token]}))}>{sub[token]?'▾':'▸'} {f.name}</button><span className="rg-muted">{f.keys.length?f.keys.length+' ARTICOLI':'DA COMPLETARE'}</span>{manage&&<button type="button" className="rg-btn" onClick={()=>changeGroups(v=>v.map(x=>x.id===g.id?{...x,ids:x.ids.filter(y=>y!==id)}:x))}>SCOLLEGA</button>}</div>
+     <div style={line}><button type="button" className="rg-btn rg-light" style={heading} aria-expanded={!!sub[token]} onClick={()=>setSub(p=>({...p,[token]:!p[token]}))}>{sub[token]?'▾':'▸'} {f.name}</button><span className="rg-muted">{f.keys.length?f.keys.length+' ARTICOLI':'DA VERIFICARE'}</span>{manage&&<button type="button" className="rg-btn" onClick={()=>changeGroups(v=>v.map(x=>x.id===g.id?{...x,ids:x.ids.filter(y=>y!==id)}:x))}>SCOLLEGA</button>}</div>
      {sub[token]&&<div style={{paddingLeft:10,paddingBottom:8}}>
       {id==='7'&&<p className="rg-muted">I raccordi IP65 salvati in precedenza non sono considerati IP67; restano nell’elenco originale.</p>}
       {id==='26'&&<div style={{...panel,background:'#fff9e9'}}><p className="rg-muted">Solo articoli con ritiro San Vendemiano verificato nelle ultime 24 ore. La disponibilità richiede una verifica su Sonepar.</p><label className="rg-check"><input type="checkbox" checked={showUnverified} onChange={e=>setShowUnverified(e.target.checked)}/> VISUALIZZA IN MODALITÀ VERIFICA (NON DISPONIBILITÀ CONFERMATA)</label></div>}
       <button type="button" className={'rg-chip'+(choice?.family===id&&!choice?.cart?' rg-active':'')} onClick={()=>onChoose({family:id,cart:''})}>TUTTI I MATERIALI · {f.keys.length}</button>
-      {f.carts.map(c=>{const special=['17','23','24','25'].includes(id)&&f.plans.includes(c.name);return <div key={c.name} style={{marginTop:5}}>{special?<details style={{...panel,margin:'4px 0'}}><summary style={{cursor:'pointer',fontWeight:700}}>{c.name}</summary><button type="button" className={'rg-chip'+(choice?.family===id&&choice?.cart===c.name?' rg-active':'')} onClick={()=>onChoose({family:id,cart:c.name})}>TUTTI DELLA SERIE · {c.keys.length}</button><div className="rg-chips" style={{marginTop:6}}>{seriesDetail(id).map(type=><button type="button" className="rg-chip" key={type} onClick={()=>onChoose({family:id,cart:c.name,device:type})}>{type}</button>)}</div></details>:<button type="button" className={'rg-chip'+(choice?.family===id&&choice?.cart===c.name?' rg-active':'')} style={{width:'100%',textAlign:'left'}} onClick={()=>onChoose({family:id,cart:c.name})}>{c.name} · {c.keys.length?c.keys.length+' ARTICOLI':'DA COMPLETARE'}</button>}</div>})}
+      {f.carts.filter(c=>c.keys.length).map(c=>{const special=['17','23','24','25'].includes(id)&&f.plans.includes(c.name);const devices=special?seriesDetail(id).map(type=>({type,count:c.keys.filter(k=>seriesDeviceMatches(index.get(k),type)).length})):[];return <div key={c.name} style={{marginTop:5}}>{special?<details style={{...panel,margin:'4px 0'}}><summary style={{cursor:'pointer',fontWeight:700}}>{c.name} · {c.keys.length} ARTICOLI</summary><button type="button" className={'rg-chip'+(choice?.family===id&&choice?.cart===c.name?' rg-active':'')} onClick={()=>onChoose({family:id,cart:c.name})}>TUTTI DELLA SERIE · {c.keys.length}</button><div className="rg-chips" style={{marginTop:6}}>{devices.filter(d=>d.count).map(({type,count})=><button type="button" className="rg-chip" key={type} onClick={()=>onChoose({family:id,cart:c.name,device:type})}>{type} · {count}</button>)}</div>{devices.some(d=>!d.count)&&<details style={{marginTop:8}}><summary className="rg-muted" style={{cursor:'pointer'}}>TIPOLOGIE DA VERIFICARE · {devices.filter(d=>!d.count).length}</summary><ul className="rg-muted">{devices.filter(d=>!d.count).map(d=><li key={d.type}>{d.type}</li>)}</ul></details>}</details>:<button type="button" className={'rg-chip'+(choice?.family===id&&choice?.cart===c.name?' rg-active':'')} style={{width:'100%',textAlign:'left'}} onClick={()=>onChoose({family:id,cart:c.name})}>{c.name} · {c.keys.length} ARTICOLI</button>}</div>})}
+      {f.carts.some(c=>!c.keys.length)&&<details style={{marginTop:8}}><summary className="rg-muted" style={{cursor:'pointer'}}>VARIANTI DA VERIFICARE · {f.carts.filter(c=>!c.keys.length).length}</summary><ul className="rg-muted">{f.carts.filter(c=>!c.keys.length).map(c=><li key={c.name}>{c.name}</li>)}</ul></details>}
      </div>}
     </div>})}
    </div>}
@@ -247,7 +272,7 @@ export default function RicercaGuidata220({onInsert,onClose,disabled,existing=[]
   if(docMode)return rowsForDocs(candidateDocs,index)
   if(scope==='preferiti')return archive.favorites.map(r=>index.get(r.key)).filter(Boolean)
   if(scope==='catalogo'){
-   if(workChoice&&workFamily){const keys=workCart?.keys||workFamily.keys;const rows=keys.map(key=>index.get(key)).filter(Boolean);if(!workChoice.device)return rows;const aliases={'COMANDI ON/OFF':'interruttor','PRESE TV/SAT':'tv','PRESE RJ45':'rj45','PLACCHE STANDARD':'placca','PLACCHE UP':'placca up','COMANDI TAPPARELLE':'tapparell','ATTUATORI E RELÈ':'attuat','RELÈ':'rele','MODULI I/O':'modul','TERmostati':'termostat'};const needle=aliases[workChoice.device]||norm(workChoice.device).replace(/i$/,'').replace(/e$/,'');return rows.filter(r=>norm([r.description,r.type,r.attributes?.device].join(' ')).includes(norm(needle)))}
+   if(workChoice&&workFamily){const keys=workCart?.keys||workFamily.keys;const rows=keys.map(key=>index.get(key)).filter(Boolean);if(!workChoice.device)return rows;return rows.filter(r=>seriesDeviceMatches(r,workChoice.device))}
    if(!currentEnv)return catalog.map(r=>index.get(materialKey(r))).filter(Boolean)
    const ids=currentCart?.ids||uniq(currentEnv.carts.flatMap(c=>c.ids));return uniq(ids.map(id=>byId.get(id)).filter(Boolean).map(materialKey)).map(key=>index.get(key)).filter(Boolean)
   }
@@ -322,7 +347,7 @@ export default function RicercaGuidata220({onInsert,onClose,disabled,existing=[]
   {sources.brandLoading&&<p className="rg-muted" role="status">Completamento marche dal listino…</p>}
   {sources.error&&<p className="rg-msg" role="status">{sources.error}</p>}
   {message&&<p className="rg-msg" role="status">{message}</p>}
-  {scope==='catalogo'&&<WorkMenu config={workConfig} setConfig={setWorkConfig} catalog={workCatalog} choice={workChoice} onChoose={chooseWork} showUnverified={showUnverified} setShowUnverified={setShowUnverified} stock={workStock} note={workNotice}/>}
+  {scope==='catalogo'&&<WorkMenu config={workConfig} setConfig={setWorkConfig} catalog={workCatalog} index={index} choice={workChoice} onChoose={chooseWork} showUnverified={showUnverified} setShowUnverified={setShowUnverified} stock={workStock} note={workNotice}/>}
   <details className="rg-config"><summary>ARCHIVIO CATALOGO ORIGINALE E IMPORTAZIONI · {catalog.length.toLocaleString('it-IT')} CODICI</summary><div className="rg-tools"><button type="button" className="rg-btn rg-primary" onClick={connect}>{data?'AGGIORNA DAI MIEI AMBIENTI':'COLLEGA I MIEI AMBIENTI DI LAVORO'}</button><label className="rg-btn rg-light rg-file">{catalogBusy?'CARICAMENTO...':complete.length?'IMPORTA CATALOGO JSON':'CARICA ARCHIVIO COMPLETO (JSON)'}<input disabled={catalogBusy} type="file" accept=".json,application/json" onChange={file}/></label></div>{cloud.envs.length>0&&<p className="rg-muted">{cloud.envs.length} AMBIENTI SALVATI ONLINE · {uniqueCodes(cloud.rows).length} ARTICOLI · DISPONIBILI SU TUTTI I DISPOSITIVI</p>}{!complete.length&&<p className="rg-muted">Per aggiungere anche l'archivio completo di 4.972 articoli, importa Catalogo_220V.json su questo browser.</p>}{scope==='catalogo'&&<div className="rg-context"><label>AMBIENTE DI LAVORO<select value={currentEnv?.id||''} onChange={e=>chooseEnv(e.target.value)}><option value="">TUTTI I MATERIALI DEL CATALOGO</option>{envs.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>{currentEnv&&<label>CARRELLO DEL CATALOGO<select value={currentCart?.id||''} onChange={e=>chooseCart(e.target.value)}><option value="">TUTTE LE TIPOLOGIE</option>{[...currentEnv.carts].sort((a,b)=>cmp.compare(a.name,b.name)).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}</div>}{scope==='catalogo'&&currentEnv&&currentEnv.carts.length<=15&&<div className="rg-chips">{[...currentEnv.carts].sort((a,b)=>cmp.compare(a.name,b.name)).map(c=><button type="button" className={'rg-chip'+(cart===c.id?' rg-active':'')} key={c.id} aria-pressed={cart===c.id} onClick={()=>chooseCart(cart===c.id?'':c.id)}>{c.name}</button>)}</div>}</details>
   <div className="rg-layout" id="rg-work-results" style={{scrollMarginTop:100}}>
    <div className="rg-panel">

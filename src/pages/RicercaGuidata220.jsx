@@ -318,11 +318,206 @@ function EditableCatalog({carts,index,loading,onOpen}){
  </div>
 }
 
+
+/* Independent editable file archive: drafts and published snapshots never write the original catalogue. */
+const TREE_KEY='220v.fileArchive.access.v1'
+const EMPTY_TREE={version:1,draft:[],published:[]}
+const treeId=()=>crypto.randomUUID()
+const treeSecret=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('')
+const treeToken=v=>/^[0-9a-f]{64}$/.test(v||'')
+function validateTreeNodes(raw){
+ if(!Array.isArray(raw)||raw.length>20000)throw Error('Struttura delle cartelle non valida.')
+ const ids=new Map()
+ const nodes=raw.map(x=>{
+  const id=text(x?.id),name=text(x?.name),parent=x?.parent==null?null:text(x.parent)
+  if(!id||id.length>120||ids.has(id)||!name||name.length>150||!Array.isArray(x.keys)||x.keys.length>20000)throw Error('Cartella non valida.')
+  const keys=uniq(x.keys.map(k=>text(k)).filter(k=>k&&k.length<=250))
+  const n={id,name,parent,keys};ids.set(id,n);return n
+ })
+ const done=new Set()
+ for(const n of nodes){
+  let cur=n;const seen=new Set()
+  while(cur&&!done.has(cur.id)){
+   if(seen.has(cur.id))throw Error('Una cartella non può contenere se stessa.')
+   seen.add(cur.id)
+   if(cur.parent!==null&&!ids.has(cur.parent))throw Error('Cartella padre mancante.')
+   cur=cur.parent===null?null:ids.get(cur.parent)
+  }
+  for(const id of seen)done.add(id)
+ }
+ return nodes
+}
+function validateTree(raw){
+ if(raw?.version!==1)throw Error('Formato archivio non valido.')
+ return {version:1,draft:validateTreeNodes(raw.draft),published:validateTreeNodes(raw.published)}
+}
+function treeChildren(nodes,id){return nodes.filter(n=>n.parent===id).sort((a,b)=>cmp.compare(a.name,b.name))}
+function treeBranch(nodes,id){
+ const children=new Map();for(const n of nodes){if(!children.has(n.parent))children.set(n.parent,[]);children.get(n.parent).push(n)}
+ const start=nodes.find(n=>n.id===id);if(!start)return []
+ const result=[],stack=[start];while(stack.length){const n=stack.pop();result.push(n);stack.push(...(children.get(n.id)||[]))}return result
+}
+function treePath(nodes,id){
+ const map=new Map(nodes.map(n=>[n.id,n])),path=[];let n=map.get(id)
+ while(n){path.unshift(n);n=map.get(n.parent)}return path
+}
+function treeCopy(nodes,id,parent,newName){
+ const branch=treeBranch(nodes,id),map=new Map(branch.map(n=>[n.id,treeId()]))
+ return branch.map(n=>({...n,id:map.get(n.id),parent:n.id===id?parent:map.get(n.parent),name:n.id===id?(newName||n.name):n.name,keys:[...n.keys]}))
+}
+function treeDownload(filename,payload){
+ const a=document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}))
+ a.href=url;a.download=filename.replace(/[\\/:*?"<>|]/g,'_')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)
+}
+async function treeHash(key){const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(key));return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')}
+async function treeRequest(key,method='GET',query='',body){
+ if(!treeToken(key))throw Error('Codice archivio non valido.')
+ const endpoint=supabase.supabaseUrl+'/rest/v1/catalogo_file_personali_220v'+query
+ const headers={apikey:supabase.supabaseKey,Authorization:'Bearer '+supabase.supabaseKey,'X-Client-Info':'220v-file/'+key,Accept:'application/json'}
+ if(body){headers['Content-Type']='application/json';headers.Prefer='return=representation'}
+ const res=await fetch(endpoint,{method,headers,body:body?JSON.stringify(body):undefined,cache:'no-store'})
+ if(!res.ok)throw Error('Connessione all’archivio non riuscita ('+res.status+').')
+ return res.json()
+}
+function useFileArchive(active){
+ const [doc,setDoc]=useState(EMPTY_TREE),[key,setKey]=useState(''),[revision,setRevision]=useState(0),[busy,setBusy]=useState(false),[ready,setReady]=useState(false),[status,setStatus]=useState('')
+ const lock=useRef(false),started=useRef(false)
+ function adopt(k,row){
+  const next=validateTree(row.documento)
+  let persisted=true;try{localStorage.setItem(TREE_KEY,k)}catch{persisted=false}
+  setKey(k);setDoc(next);setRevision(Number(row.revisione));setReady(true);return persisted
+ }
+ async function loadArchive(explicit,create=false){
+  if(lock.current)return false;lock.current=true;setBusy(true);setStatus('')
+  try{
+   let k=explicit
+   if(!k){try{k=localStorage.getItem(TREE_KEY)}catch{}}
+   if(!treeToken(k)){if(!create)throw Error('Inserisci un codice archivio valido.');k=treeSecret();const id=await treeHash(k);const rows=await treeRequest(k,'POST','',{archivio_id:id,documento:EMPTY_TREE,revisione:1});if(!rows?.length)throw Error('Creazione archivio non riuscita.');setStatus(adopt(k,rows[0])?'Archivio online creato.':'Archivio online creato. Copia il codice: il browser non può conservarlo.');return true}
+   const rows=await treeRequest(k,'GET','?select=documento,revisione&limit=1')
+   if(!rows?.length)throw Error('Archivio non trovato. Controlla il codice di collegamento.')
+   setStatus(adopt(k,rows[0])?'Archivio online sincronizzato.':'Archivio online sincronizzato. Copia il codice: il browser non può conservarlo.');return true
+  }catch(e){setStatus(e.message||'Archivio non disponibile. Riprova.');return false}
+  finally{lock.current=false;setBusy(false)}
+ }
+ useEffect(()=>{if(active&&!started.current){started.current=true;void loadArchive('',true)}},[active])
+ async function save(next,message){
+  if(lock.current||!ready||!treeToken(key))return false
+  lock.current=true;setBusy(true);setStatus('')
+  try{
+   const checked=validateTree(next)
+   const result=await treeRequest(key,'PATCH','?revisione=eq.'+revision,{documento:checked,revisione:revision+1})
+   if(!result?.length)throw Error('Archivio modificato da un altro dispositivo. Premi SINCRONIZZA e riprova; non è stato sovrascritto.')
+   setDoc(checked);setRevision(Number(result[0].revisione));setStatus(message||'Salvato online.');return true
+  }catch(e){setStatus(e.message||'Salvataggio non riuscito. Riprova.');return false}
+  finally{lock.current=false;setBusy(false)}
+ }
+ return {doc,key,ready,busy,status,save,refresh:()=>loadArchive(key,true),connect:k=>loadArchive(k,false)}
+}
+function FileCatalogEditor({archive,nodeId,onNavigate,carts,index,onPickMaterials,loading}){
+ const {doc,key,ready,busy,status,save,refresh,connect}=archive
+ const nodes=doc.draft,node=nodes.find(n=>n.id===nodeId),children=treeChildren(nodes,node?.id||null),path=treePath(nodes,node?.id)
+ const [newName,setNewName]=useState(''),[cartOpen,setCartOpen]=useState(false),[cartSearch,setCartSearch]=useState(''),[cartSource,setCartSource]=useState('catalogo'),[cartPicked,setCartPicked]=useState([]),[cartLimit,setCartLimit]=useState(30),[itemsLimit,setItemsLimit]=useState(40),[connectCode,setConnectCode]=useState(''),[moveTo,setMoveTo]=useState(''),[notice,setNotice]=useState('')
+ const input=useRef(null)
+ useEffect(()=>{setNewName('');setCartOpen(false);setCartPicked([]);setItemsLimit(40);setMoveTo('');setNotice('')},[nodeId])
+ const branchIds=new Set(node?treeBranch(nodes,node.id).map(n=>n.id):[])
+ const cartsFound=carts.filter(c=>(cartSource==='all'||c.source===cartSource)&&norm(c.name+' '+c.origin).includes(norm(cartSearch))),rows=node?.keys.map(k=>index.get(k)).filter(Boolean)||[]
+ const changed=JSON.stringify(doc.draft)!==JSON.stringify(doc.published)
+ const commit=(draft,msg)=>save({...doc,draft},msg)
+ async function create(){
+  const title=text(newName).toUpperCase()
+  if(!title)return
+  if(children.some(n=>norm(n.name)===norm(title))){setNotice('Esiste già una cartella con questo nome.');return}
+  const n={id:treeId(),parent:node?.id||null,name:title,keys:[]}
+  if(await commit([...nodes,n],node?'Cartella creata.':'File creato.'))onNavigate(n.id)
+ }
+ async function rename(){
+  const value=prompt('NUOVO NOME',node.name);if(value===null||!text(value))return
+  const label=text(value).toUpperCase().slice(0,150)
+  if(nodes.some(n=>n.id!==node.id&&n.parent===node.parent&&norm(n.name)===norm(label))){setNotice('Nome già utilizzato.');return}
+  await commit(nodes.map(n=>n.id===node.id?{...n,name:label}:n),'Nome aggiornato.')
+ }
+ async function remove(){
+  if(!confirm('Eliminare '+node.name+' e le sue sottocartelle solo dalla bozza? Il catalogo originale e la versione pubblicata restano intatti.'))return
+  if(await commit(nodes.filter(n=>!branchIds.has(n.id)),'Cartella eliminata dalla bozza.'))onNavigate(node.parent)
+ }
+ async function duplicate(){
+  const siblings=nodes.filter(n=>n.parent===node.parent),base=node.name.slice(0,132);let title=base+' - COPIA',i=2
+  while(siblings.some(n=>norm(n.name)===norm(title)))title=base+' - COPIA '+i++
+  const copy=treeCopy(nodes,node.id,node.parent,title)
+  if(await commit([...nodes,...copy],'Cartella e sottocartelle duplicate.'))onNavigate(copy[0].id)
+ }
+ async function move(){
+  if(!moveTo)return
+  const dest=moveTo==='root'?null:moveTo
+  if(dest===node.parent||branchIds.has(dest))return
+  if(nodes.some(n=>n.parent===dest&&norm(n.name)===norm(node.name))){setNotice('La cartella di destinazione contiene già questo nome.');return}
+  if(await commit(nodes.map(n=>n.id===node.id?{...n,parent:dest}:n),'Cartella spostata.'))setMoveTo('')
+ }
+ async function importCarts(){
+  const chosen=carts.filter(c=>cartPicked.includes(c.id)),next=[...nodes],used=new Set(children.map(c=>norm(c.name)))
+  if(!node||!chosen.length)return
+  for(const c of chosen){
+   const base=c.name.slice(0,125);let title=base,i=2
+   while(used.has(norm(title)))title=base+' ('+(i++)+')'
+   used.add(norm(title));next.push({id:treeId(),parent:node.id,name:title,keys:[...c.keys]})
+  }
+  if(await commit(next,chosen.length+' carrelli importati come sottocartelle.')){setCartPicked([]);setCartOpen(false)}
+ }
+ async function publish(){
+  if(!changed)return
+  await save({...doc,published:doc.draft.map(n=>({...n,keys:[...n.keys]}))},'Catalogo operativo aggiornato.')
+ }
+ async function restore(ev){
+  const file=ev.target.files?.[0];ev.target.value='';if(!file)return
+  try{
+   if(file.size>10000000)throw Error('File troppo grande.')
+   const raw=JSON.parse(await file.text())
+   if(raw?.format!=='220v-file-v1')throw Error('Formato non compatibile.')
+   const incoming=validateTreeNodes(raw.nodes),roots=incoming.filter(n=>n.parent===null)
+   if(!roots.length)throw Error('Nessun file trovato.')
+   const added=[]
+   for(const root of roots){let title=root.name,i=2;while([...nodes,...added].some(n=>n.parent===null&&norm(n.name)===norm(title)))title=root.name.slice(0,130)+' ('+(i++)+')';added.push(...treeCopy(incoming,root.id,null,title))}
+   if(await commit([...nodes,...added],'File importato nella bozza.'))onNavigate(null)
+  }catch(e){setNotice(e.message)}
+ }
+ async function recoverOld(){
+  try{
+   const old=readPersonalCatalog(),added=[],lookup=new Map(carts.map(c=>[c.id,c]))
+   for(const e of old.envs){let rootName=e.name,i=2;while([...nodes,...added].some(n=>n.parent===null&&norm(n.name)===norm(rootName)))rootName=e.name.slice(0,130)+' ('+(i++)+')';const id=treeId();added.push({id,parent:null,name:rootName,keys:[]});for(const c of e.carts){const original=lookup.get(c.id);added.push({id:treeId(),parent:id,name:c.name||original?.name||'CARRELLO DA RECUPERARE',keys:original?.keys||[]})}}
+   if(!added.length){setNotice('Nessun ambiente del vecchio catalogo modificabile in questo browser.');return}
+   if(!confirm('Copiare gli ambienti della versione precedente in nuovi file, senza sostituire quelli esistenti?'))return
+   if(await commit([...nodes,...added],'Ambienti precedenti copiati.'))onNavigate(null)
+  }catch(e){setNotice(e.message)}
+ }
+ const root=path[0]
+ return <section className="rg-panel tf-editor">
+  <style>{'.tf-editor{margin:12px 0}.tf-title{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.tf-title h3{margin:0}.tf-bread{display:flex;flex-wrap:wrap;gap:5px;margin:12px 0}.tf-bread button{max-width:100%;overflow-wrap:anywhere}.tf-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0}.tf-line input[type="text"],.tf-line input[type="search"],.tf-line select{flex:1;min-width:160px}.tf-folders{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}.tf-folder{display:flex;align-items:center;gap:10px;border:1px solid #cbd6da;border-radius:10px;background:#fff;padding:14px;text-align:left;color:#21647d;font-weight:700;font-size:16px;min-width:0;cursor:pointer}.tf-folder span{flex:1;min-width:0;overflow-wrap:anywhere}.tf-folder small{font-size:12px;color:#627980}.tf-folder i{font-style:normal;font-size:25px}.tf-separator{border-top:1px solid #e0e9ed;margin:16px 0 8px;padding-top:12px}.tf-cart-row,.tf-item-row{display:flex;align-items:center;gap:10px;padding:8px 4px;border-bottom:1px solid #e3eaed}.tf-cart-row input{width:24px;height:24px;flex-shrink:0}.tf-row-name{flex:1;min-width:0;overflow-wrap:anywhere}.tf-row-name small{display:block;color:#627980}.tf-item-row button{flex-shrink:0}.tf-caption{color:#627980;font-size:13px}.tf-editor button:disabled{opacity:.5}.tf-actions{display:flex;gap:6px;flex-wrap:wrap}.tf-actions select{max-width:100%;min-height:42px}@media(max-width:670px){.tf-folders{grid-template-columns:1fr}.tf-title .rg-btn{font-size:13px}.tf-folder{font-size:14px}}'}</style>
+  <div className="tf-title"><h3>ARCHIVIO FILE MATERIALI</h3><button type="button" className="rg-btn rg-green" disabled={!ready||busy||!changed} onClick={publish}>AGGIORNA CATALOGO</button></div>
+  <p className="tf-caption">{!ready?'CONNESSIONE ARCHIVIO ONLINE':busy?'SALVATAGGIO IN CORSO…':changed?'BOZZA MODIFICATA · DA PUBBLICARE':'CATALOGO AGGIORNATO'} · {doc.draft.filter(n=>n.parent===null).length} FILE</p>
+  {status&&<p className="rg-msg" role="status">{status}</p>}{notice&&<p className="rg-msg" role="status">{notice}</p>}
+  {ready&&<><nav className="tf-bread"><button type="button" className="rg-chip" onClick={()=>onNavigate(null)}>TUTTI I FILE</button>{path.map(n=><button type="button" key={n.id} className={'rg-chip'+(n.id===node?.id?' rg-active':'')} onClick={()=>onNavigate(n.id)}>{n.name}</button>)}</nav>
+  <div className="tf-line"><input type="text" value={newName} aria-label={node?'Nome nuova cartella':'Nome nuovo file'} maxLength={150} placeholder={node?'NOME NUOVA CARTELLA':'NOME NUOVO FILE'} onChange={e=>setNewName(e.target.value)}/><button type="button" className="rg-btn rg-primary" disabled={busy||!text(newName)} onClick={create}>{node?'CREA CARTELLA':'CREA FILE'}</button></div>
+  {node&&<div className="tf-actions"><button type="button" className="rg-btn rg-primary" disabled={busy} onClick={()=>onPickMaterials(node.id)}>AGGIUNGI MATERIALI</button><button type="button" className="rg-btn rg-primary" disabled={busy} onClick={()=>setCartOpen(v=>!v)}>{cartOpen?'CHIUDI ELENCO CARRELLI':'IMPORTA CARRELLI'}</button><button type="button" className="rg-btn rg-light" disabled={busy} onClick={rename}>RINOMINA</button><button type="button" className="rg-btn rg-light" disabled={busy} onClick={duplicate}>DUPLICA</button><select aria-label="Destinazione spostamento" value={moveTo} onChange={e=>setMoveTo(e.target.value)}><option value="">SPOSTA IN...</option>{node.parent!==null&&<option value="root">TUTTI I FILE</option>}{nodes.filter(n=>!branchIds.has(n.id)&&n.id!==node.parent).map(n=><option key={n.id} value={n.id}>{treePath(nodes,n.id).map(p=>p.name).join(' / ')}</option>)}</select>{moveTo&&<button type="button" className="rg-chip" disabled={busy} onClick={move}>SPOSTA</button>}<button type="button" className="rg-btn rg-light" disabled={busy} onClick={remove}>ELIMINA</button></div>}
+  {node&&cartOpen&&<div className="tf-separator"><div className="tf-line"><input type="search" aria-label="Cerca carrelli da importare" value={cartSearch} placeholder="CERCA CARRELLO O AMBIENTE" onChange={e=>{setCartSearch(e.target.value);setCartLimit(30)}}/><select aria-label="Fonte carrelli" value={cartSource} onChange={e=>{setCartSource(e.target.value);setCartLimit(30)}}><option value="catalogo">CATALOGO ORIGINALE</option><option value="sonepar">CARRELLI SONEPAR</option><option value="all">TUTTI I CARRELLI</option></select></div><div className="tf-line"><strong>{cartsFound.length} CARRELLI</strong><button type="button" className="rg-chip" onClick={()=>setCartPicked(p=>uniq([...p,...cartsFound.slice(0,cartLimit).map(c=>c.id)]))}>SPUNTA VISIBILI</button><button type="button" className="rg-btn rg-green" disabled={busy||loading||!cartPicked.length} onClick={importCarts}>IMPORTA ({cartPicked.length})</button></div>{cartsFound.slice(0,cartLimit).map(c=><label key={c.id} className="tf-cart-row"><input type="checkbox" checked={cartPicked.includes(c.id)} onChange={()=>setCartPicked(p=>p.includes(c.id)?p.filter(k=>k!==c.id):[...p,c.id])}/>{index.get(c.keys[0])&&<ProductPhoto row={index.get(c.keys[0])} size={48}/>}<span className="tf-row-name"><b>{c.name}</b><small>{c.origin} · {c.keys.length} ARTICOLI</small></span></label>)}{cartsFound.length>cartLimit&&<button type="button" className="rg-btn rg-light" onClick={()=>setCartLimit(n=>n+30)}>MOSTRA ALTRI</button>}</div>}
+  <div className="tf-folders">{children.map(n=><button type="button" className="tf-folder" key={n.id} onClick={()=>onNavigate(n.id)}><i aria-hidden="true">{node?'📁':'📄'}</i><span>{n.name}<small> · {treeChildren(nodes,n.id).length} CARTELLE · {n.keys.length} MATERIALI</small></span>›</button>)}</div>
+  {!children.length&&!node&&<p className="rg-muted">Crea il tuo primo file. Ogni file può contenere tutte le cartelle che vuoi.</p>}
+  {node&&<div className="tf-separator"><h3>MATERIALI NELLA CARTELLA ({node.keys.length})</h3>{!node.keys.length&&<p className="rg-muted">Nessun materiale diretto. Puoi creare sottocartelle o aggiungere materiali.</p>}{node.keys.length>rows.length&&<p className="rg-muted">{node.keys.length-rows.length} riferimenti non ancora caricati o non disponibili. Sono conservati.</p>}{rows.slice(0,itemsLimit).map(r=><div key={r.key} className="tf-item-row"><ProductPhoto row={r} size={52}/><span className="tf-row-name"><b>{r.code}</b><small>{r.description}</small></span><button type="button" className="rg-chip" disabled={busy} onClick={()=>commit(nodes.map(n=>n.id===node.id?{...n,keys:n.keys.filter(k=>k!==r.key)}:n),'Materiale rimosso dalla bozza.')}>RIMUOVI</button></div>)}{rows.length>itemsLimit&&<button type="button" className="rg-btn rg-light" onClick={()=>setItemsLimit(n=>n+40)}>MOSTRA ALTRI MATERIALI</button>}</div>}
+  <div className="tf-actions tf-separator">{root&&<button type="button" className="rg-btn rg-light" onClick={()=>treeDownload(root.name,{format:'220v-file-v1',nodes:treeBranch(nodes,root.id)})}>ESPORTA FILE</button>}<button type="button" className="rg-btn rg-light" onClick={()=>treeDownload('Archivio_file_220V',{format:'220v-file-v1',nodes})}>ESPORTA TUTTI I FILE</button><button type="button" className="rg-btn rg-light" disabled={busy} onClick={()=>input.current?.click()}>IMPORTA FILE</button><input ref={input} type="file" accept=".json,application/json" hidden onChange={restore}/></div></>}
+  <details className="rg-config"><summary>SINCRONIZZA E COLLEGA UN ALTRO DISPOSITIVO</summary><p className="tf-caption">Usa lo stesso codice privato per ritrovare online i file da un altro dispositivo. Conserva il codice: dà accesso al tuo archivio.</p><div className="tf-line"><button type="button" className="rg-btn rg-light" disabled={busy} onClick={refresh}>SINCRONIZZA</button>{key&&<button type="button" className="rg-btn rg-light" onClick={async()=>{try{await navigator.clipboard.writeText(key);setNotice('Codice copiato. Conservalo in un posto sicuro.')}catch{prompt('CODICE PRIVATO ARCHIVIO',key)}}}>COPIA CODICE ARCHIVIO</button>}</div><div className="tf-line"><input type="password" aria-label="Codice archivio esistente" placeholder="INCOLLA CODICE ARCHIVIO" value={connectCode} onChange={e=>setConnectCode(e.target.value.trim())}/><button type="button" className="rg-btn rg-primary" disabled={busy||!treeToken(connectCode)} onClick={async()=>{if(ready&&doc.draft.length&&!confirm('Collegare un altro archivio? Il tuo archivio attuale rimane online: conserva il suo codice per ritrovarlo.'))return;if(await connect(connectCode)){setConnectCode('');onNavigate(null)}}}>COLLEGA ARCHIVIO</button></div>{ready&&<button type="button" className="rg-btn rg-light" disabled={busy||loading} onClick={recoverOld}>RECUPERA IL PRECEDENTE CATALOGO MODIFICABILE</button>}</details>
+ </section>
+}
+
 export default function RicercaGuidata220({onInsert,onClose,disabled,existing=[],initialScope='all'}){
  const [data,setData]=useState(cached),[env,setEnv]=useState(''),[cart,setCart]=useState(''),[filters,setFilters]=useState({}),[q,setQ]=useState(''),[only,setOnly]=useState(false),[selected,setSelected]=useState({}),[limit,setLimit]=useState(50),[message,setMessage]=useState(''),[merge,setMerge]=useState(false),[expanded,setExpanded]=useState({})
  const [scope,setScope]=useState(scopes.some(([k])=>k===initialScope)?initialScope:'all'),[docFilters,setDocFilters]=useState(baseDocFilters),[docId,setDocId]=useState(''),[docLimit,setDocLimit]=useState(25)
  const [familyFilter,setFamilyFilter]=useState(null),[catalogBusy,setCatalogBusy]=useState(false),[filtersOpen,setFiltersOpen]=useState(false),[catalogView,setCatalogView]=useState('guided')
  const [editableCart,setEditableCart]=useState(null)
+ const [treeNode,setTreeNode]=useState(null),[treeBrowse,setTreeBrowse]=useState(null),[treePick,setTreePick]=useState(null),[treeAll,setTreeAll]=useState(false)
+ const treePreviousSelection=useRef(null)
+ const treeEditing=scope==='catalogo'&&catalogView==='editor',treeOperational=scope==='catalogo'&&catalogView==='published'
+ const fileArchive=useFileArchive(treeEditing||treeOperational)
+ const treePublished=fileArchive.doc.published,treeBrowseNode=treePublished.find(n=>n.id===treeBrowse),treeBrowseChildren=treeChildren(treePublished,treeBrowseNode?.id||null)
+ const treeResultKeys=useMemo(()=>!treeBrowseNode?[]:(treeAll||!!text(q)||only)?uniq(treeBranch(treePublished,treeBrowseNode.id).flatMap(n=>n.keys)):treeBrowseNode.keys,[treePublished,treeBrowseNode,treeAll,q,only])
  const [saveOpen,setSaveOpen]=useState(false),[saveEnv,setSaveEnv]=useState(''),[saveCart,setSaveCart]=useState(''),[saving,setSaving]=useState(false)
  const [workTarget,setWorkTarget]=useState(null)
  const [workConfig,setWorkConfigState]=useState(workRead),[workChoice,setWorkChoice]=useState(null),[workNotice,setWorkNotice]=useState(''),[workStock,setWorkStock]=useState(readStock),[showUnverified,setShowUnverified]=useState(false)
@@ -396,13 +591,15 @@ export default function RicercaGuidata220({onInsert,onClose,disabled,existing=[]
   if(docMode)return rowsForDocs(candidateDocs,index)
   if(scope==='preferiti')return archive.favorites.map(r=>index.get(r.key)).filter(Boolean)
   if(scope==='catalogo'){
+   if(treeEditing)return treePick?all:[]
+   if(treeOperational)return treeResultKeys.map(k=>index.get(k)).filter(Boolean)
    if(catalogView==='editable')return editCart?.keys.map(k=>index.get(k)).filter(Boolean)||[]
    if(workChoice&&workFamily){const keys=workCart?.keys||workFamily.keys;const rows=keys.map(key=>index.get(key)).filter(Boolean);if(!workChoice.device)return rows;return rows.filter(r=>seriesDeviceMatches(r,workChoice.device))}
    if(!currentEnv)return all
    const ids=currentCart?.ids||uniq(currentEnv.carts.flatMap(c=>c.ids));return uniq(ids.map(id=>byId.get(id)).filter(Boolean).map(materialKey)).map(key=>index.get(key)).filter(Boolean)
   }
   return all
- },[docMode,candidateDocs,index,scope,archive,catalog,currentEnv,currentCart,byId,all,workChoice,workFamily,workCart,catalogView,editCart])
+ },[docMode,candidateDocs,index,scope,archive,catalog,currentEnv,currentCart,byId,all,workChoice,workFamily,workCart,catalogView,editCart,treeEditing,treeOperational,treePick,treeResultKeys])
  const queried=useMemo(()=>base.filter(r=>(!only||r.purchase==='yes')&&matchQuery(r,q)&&(!/^magnetotermic[oi]$/.test(norm(q))||/^magnetotermici\b/i.test(r.family))),[base,q,only])
  const families=useMemo(()=>typesOf(queried),[queried]),automatic=useMemo(()=>guessFamily(q,queried),[q,queried])
  const familyText=familyFilter?.value??automatic
@@ -410,7 +607,7 @@ export default function RicercaGuidata220({onInsert,onClose,disabled,existing=[]
  const familyRows=useMemo(()=>queried.filter(r=>!familyText||(familyFilter?.exact||familyFilter===null?norm(r.family)===norm(familyText):typeMatch(r.family,familyText))),[queried,familyText,familyFilter])
  const brandRows=filters.brand?.value?familyRows.filter(r=>rowMatch(r,'brand',filters.brand)):familyRows
  const narrowed=brandRows.length&&typesOf(brandRows).length===1?brandRows:familyRows
- const fieldKeys=useMemo(()=>{const keys=fieldsFor(narrowed,scope==='catalogo'&&!!(currentCart||workChoice||editCart));return typesOf(familyRows).length>1&&filters.brand?.value?uniq(['brand',...keys]):keys},[narrowed,familyRows,filters.brand,scope,currentCart,workChoice,editCart])
+ const fieldKeys=useMemo(()=>{const keys=fieldsFor(narrowed,scope==='catalogo'&&!!(currentCart||workChoice||editCart||treeBrowseNode));return typesOf(familyRows).length>1&&filters.brand?.value?uniq(['brand',...keys]):keys},[narrowed,familyRows,filters.brand,scope,currentCart,workChoice,editCart,treeBrowseNode])
  const activeFilters=Object.entries(filters).filter(([k,v])=>fieldKeys.includes(k)&&text(v.value))
  const filtered=useMemo(()=>familyRows.filter(r=>activeFilters.every(([k,v])=>rowMatch(r,k,v))),[familyRows,filters,fieldKeys])
  const filteredKeys=useMemo(()=>new Set(filtered.map(r=>r.key)),[filtered])
@@ -429,9 +626,9 @@ export default function RicercaGuidata220({onInsert,onClose,disabled,existing=[]
  const existingCodes=new Set(existing.map(materialKey))
  const valid=selectedRows.every(r=>Number.isFinite(qnum(r.qty))&&qnum(r.qty)>0&&qnum(r.qty)<=1000000)
  function clearTechnical(){setFilters({});setFamilyFilter(null);setExpanded({});setLimit(50);setDocLimit(25)}
- function reset(){setEditableCart(null);setCatalogView('guided');setFiltersOpen(false);clearTechnical();setQ('');setOnly(false);setDocFilters(baseDocFilters);setDocId('');setEnv('');setCart('');setWorkChoice(null);setWorkNotice('')}
- function chooseScope(k){if(k===scope)return;setEditableCart(null);setCatalogView('guided');setFiltersOpen(!!text(q));setScope(k);setDocFilters(baseDocFilters);setDocId('');setEnv('');setCart('');setWorkChoice(null);setWorkNotice('');clearTechnical()}
- function query(value){if(text(value)&&!text(q))setFiltersOpen(true);if(!text(value)&&!workChoice&&!cart&&!editableCart)setFiltersOpen(false);setQ(value);clearTechnical()}
+ function reset(){if(treePick)endTreePick();setEditableCart(null);setCatalogView('guided');setFiltersOpen(false);clearTechnical();setQ('');setOnly(false);setDocFilters(baseDocFilters);setDocId('');setEnv('');setCart('');setWorkChoice(null);setWorkNotice('')}
+ function chooseScope(k){if(k===scope)return;if(treePick)endTreePick();setEditableCart(null);setCatalogView('guided');setFiltersOpen(!!text(q));setScope(k);setDocFilters(baseDocFilters);setDocId('');setEnv('');setCart('');setWorkChoice(null);setWorkNotice('');clearTechnical()}
+ function query(value){if(text(value)&&!text(q))setFiltersOpen(true);if(!text(value)&&!workChoice&&!cart&&!editableCart&&!treePick&&!treeBrowseNode)setFiltersOpen(false);setQ(value);clearTechnical()}
  function typeFamily(value,exact=false){setFamilyFilter({value,exact});setFilters({});setExpanded({});setLimit(50);setDocLimit(25)}
  function chooseEnv(id){setFiltersOpen(false);setCatalogView('original');setWorkTarget(null);setWorkChoice(null);setWorkNotice('');setEnv(id);setCart('');clearTechnical()}
  function chooseCart(id){setFiltersOpen(!!id);setWorkChoice(null);setWorkNotice('');setCart(id);clearTechnical()}
@@ -465,10 +662,27 @@ export default function RicercaGuidata220({onInsert,onClose,disabled,existing=[]
   }finally{setSaving(false)}
  }
  function submit(){if(disabled||!selectedCount||!valid)return;const rows=selectedRows.map(r=>({codice:r.code,descrizione:r.description,quantita:qnum(r.qty)}));if(onInsert(rows,merge)!==false){setSelected({});onClose?.()}}
- const showResults=personalMode?!!editCart:scope!=='catalogo'||!!workChoice||!!text(q)||only||!!familyFilter?.value||activeFilters.length>0||catalogView==='all'||(catalogView==='original'&&!!currentEnv&&!!cart)
- const switchCatalogView=v=>{setEditableCart(null);setSaveOpen(false);setWorkTarget(null);setFiltersOpen(false);setCatalogView(v);setWorkChoice(null);setEnv('');setCart('');setWorkNotice('');setQ('');clearTechnical()}
+ const showResults=treeEditing?!!treePick:treeOperational?!!treeBrowseNode&&(treeResultKeys.length>0||!treeBrowseChildren.length):personalMode?!!editCart:scope!=='catalogo'||!!workChoice||!!text(q)||only||!!familyFilter?.value||activeFilters.length>0||catalogView==='all'||(catalogView==='original'&&!!currentEnv&&!!cart)
+ const switchCatalogView=v=>{if(treePick)endTreePick();if(v==='editor'||v==='published'){setOnly(false);setTreeBrowse(null);setTreeAll(false)}setEditableCart(null);setSaveOpen(false);setWorkTarget(null);setFiltersOpen(false);setCatalogView(v);setWorkChoice(null);setEnv('');setCart('');setWorkNotice('');setQ('');clearTechnical()}
  const openEditable=(id,label)=>{setEditableCart({id,label});setQ('');setOnly(false);clearTechnical();setFiltersOpen(true);requestAnimationFrame(()=>document.getElementById('rg-work-results')?.scrollIntoView({block:'start',behavior:'smooth'}))}
  const closeEditable=()=>{setEditableCart(null);setQ('');setOnly(false);setFiltersOpen(false);clearTechnical()}
+ function beginTreePick(id){
+  treePreviousSelection.current=selected;setSelected({});setTreePick(id);setQ('');setOnly(false);clearTechnical();setFiltersOpen(true)
+  requestAnimationFrame(()=>document.getElementById('rg-work-results')?.scrollIntoView({block:'start',behavior:'smooth'}))
+ }
+ function endTreePick(){setSelected(treePreviousSelection.current||{});treePreviousSelection.current=null;setTreePick(null);setQ('');setOnly(false);setFiltersOpen(false);clearTechnical()}
+ async function addTreeSelection(){
+  if(!treePick||!selectedCount||fileArchive.busy)return
+  const keys=selectedRows.map(r=>r.key).filter(Boolean)
+  const next=fileArchive.doc.draft.map(n=>n.id===treePick?{...n,keys:uniq([...n.keys,...keys])}:n)
+  if(await fileArchive.save({...fileArchive.doc,draft:next},'Materiali aggiunti alla cartella.'))endTreePick()
+ }
+ function navigateTree(id){setTreeBrowse(id);setTreeAll(false);setQ('');setOnly(false);clearTechnical();const n=treePublished.find(n=>n.id===id);setFiltersOpen(!!n?.keys.length)}
+ function treeTile(n){
+  const keys=uniq(treeBranch(treePublished,n.id).flatMap(x=>x.keys)),rows=keys.map(k=>index.get(k)).filter(Boolean),row=rows.find(r=>haFoto(r.code)||safePhoto(r.photo))||rows[0]
+  return <button type="button" className="rg-tile" key={n.id} onClick={()=>navigateTree(n.id)}><div className="rg-tile-photo">{row?<ProductPhoto key={row.code} row={row} size={168}/>:<span style={{fontSize:48}} aria-hidden="true">📁</span>}</div><div className="rg-tile-name">{n.name}<span aria-hidden="true">›</span></div></button>
+ }
+ const treeSearchVisible=(!treeEditing||treePick)&&(!treeOperational||treeBrowseNode)
  const browseTile=(name,ids,fn,key)=>{const rows=ids.map(id=>byId.get(id)).filter(Boolean).map(r=>index.get(materialKey(r))).filter(Boolean);const row=rows.find(r=>haFoto(r.code)||safePhoto(r.photo))||rows[0];return <button type="button" key={key} className="rg-tile" onClick={fn}><div className="rg-tile-photo">{row?<ProductPhoto key={row.code} row={row} size={168}/>:<span className="rg-tile-placeholder">FOTO DA VERIFICARE</span>}</div><div className="rg-tile-name">{name}<span aria-hidden="true">›</span></div></button>}
  const page=<section className="rg-shell rg-fullscreen" role="dialog" aria-modal="true" aria-label="Ricerca materiali 220V" onKeyDown={e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT')e.preventDefault()}}>
   <style>{`.rg-simple-search{display:flex;align-items:center;gap:8px;margin:12px 0 4px}.rg-simple-search input{flex:1;font-size:clamp(14px,1.8vw,19px)!important;min-height:48px!important}.rg-simple-search button{flex-shrink:0;min-height:48px}.rg-fullscreen .rg-simple-layout{grid-template-columns:1fr!important}.rg-work-browser{margin:12px 0}.rg-breadcrumb{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:12px 0}.rg-breadcrumb h3{margin:0;color:#21647d;font-size:clamp(16px,2vw,24px);overflow-wrap:anywhere}.rg-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:12px 0}.rg-tile{background:white;border:1px solid #cbd6da;border-radius:12px;box-shadow:0 2px 6px #17323f0a;overflow:hidden;padding:0;cursor:pointer;display:flex;flex-direction:column;min-width:0;text-align:left;color:#172d39;font:inherit}.rg-tile:focus-visible{outline:3px solid #21647d}.rg-tile-photo{display:flex;align-items:center;justify-content:center;height:clamp(105px,17vw,220px);width:100%;background:#fff;overflow:hidden;padding:8px}.rg-tile-photo .rg-photo{width:100%!important;height:100%!important;border:0;object-fit:contain}.rg-tile-photo>.rg-no-photo{background:#fff}.rg-tile-placeholder{font-size:12px;color:#627980}.rg-tile-name{font-weight:750;font-size:clamp(13px,1.7vw,20px);padding:13px;border-top:1px solid #edf1f3;width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;line-height:1.25;flex:1;overflow-wrap:anywhere}.rg-tile-name>span{font-size:25px;color:#21647d;flex-shrink:0}.rg-filter-drawer{padding:10px 14px!important}.rg-filter-drawer .rg-filter{padding:8px 0}.rg-catalog-switch .rg-chip{font-size:14px}.rg-fullscreen .rg-product{grid-template-columns:22px 90px minmax(0,1fr) 80px}.rg-fullscreen .rg-product .rg-photo{width:90px;height:90px}.rg-fullscreen .rg-desc{font-size:15px}.rg-fullscreen .rg-desc strong{font-size:14px}.rg-fullscreen .rg-origin-list{display:none}.rg-fullscreen .rg-badge{font-size:11px}.rg-fullscreen .rg-config{margin:8px 0}.rg-fullscreen .rg-results .rg-title{margin-bottom:5px}@media(max-width:650px){.rg-tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.rg-tile-name{padding:9px}.rg-fullscreen .rg-product{grid-template-columns:22px 60px minmax(0,1fr) 64px}.rg-fullscreen .rg-product .rg-photo{width:60px;height:60px}.rg-fullscreen .rg-desc{font-size:13px}.rg-breadcrumb{align-items:flex-start}.rg-catalog-switch .rg-chip{font-size:11px;padding:8px}.rg-breadcrumb .rg-btn{font-size:11px;padding:6px;min-height:40px}}`}</style>
@@ -477,15 +691,17 @@ export default function RicercaGuidata220({onInsert,onClose,disabled,existing=[]
   {sources.loading&&<p className="rg-muted" role="status">CARICAMENTO BOLLE, CARRELLI E PREFERITI… {recentRows.length>0?'Gli ultimi materiali sono già disponibili.':''}</p>}
   {sources.error&&<p className="rg-msg" role="status">{sources.error}</p>}
   {message&&<p className="rg-msg" role="status">{message}</p>}
-   {(!personalMode||editableCart)&&<><div className="rg-simple-search"><input type="search" aria-label="Cerca codice, materiale o marca" value={q} placeholder="CERCA CODICE, MATERIALE O MARCA" onChange={e=>query(e.target.value)}/><button type="button" className="rg-btn" aria-expanded={filtersOpen} onClick={()=>setFiltersOpen(v=>!v)}>{filtersOpen?'CHIUDI FILTRI':'FILTRI'}{activeFilters.length?' ('+activeFilters.length+')':''}</button></div>
+   {treeSearchVisible&&(!personalMode||editableCart)&&<><div className="rg-simple-search"><input type="search" aria-label="Cerca codice, materiale o marca" value={q} placeholder="CERCA CODICE, MATERIALE O MARCA" onChange={e=>query(e.target.value)}/><button type="button" className="rg-btn" aria-expanded={filtersOpen} onClick={()=>setFiltersOpen(v=>!v)}>{filtersOpen?'CHIUDI FILTRI':'FILTRI'}{activeFilters.length?' ('+activeFilters.length+')':''}</button></div>
    <div className="rg-tools"><label className="rg-check"><input type="checkbox" checked={only} onChange={e=>{setOnly(e.target.checked);setLimit(50)}}/> SOLO ACQUISTATI</label>{hasSearch&&<button type="button" className="rg-btn rg-light" onClick={()=>{setQ('');setOnly(false);setDocFilters(baseDocFilters);clearTechnical()}}>AZZERA FILTRI</button>}</div></>}
-   {scope==='catalogo'&&<div className="rg-tools rg-catalog-switch">{[['guided','AMBIENTI DI LAVORO'],['original','CARRELLI ORIGINALI'],['editable','CATALOGO MODIFICABILE'],['all','TUTTI I MATERIALI']].map(([key,title])=><button type="button" key={key} className={'rg-chip'+(catalogView===key?' rg-active':'')} onClick={()=>switchCatalogView(key)}>{title}</button>)}</div>}
+   {scope==='catalogo'&&<div className="rg-tools rg-catalog-switch">{[['guided','AMBIENTI DI LAVORO'],['original','CARRELLI ORIGINALI'],['editor','CREAZIONE CATALOGO'],['published','CATALOGO PERSONALIZZATO'],['all','TUTTI I MATERIALI']].map(([key,title])=><button type="button" key={key} className={'rg-chip'+(catalogView===key?' rg-active':'')} onClick={()=>switchCatalogView(key)}>{title}</button>)}</div>}
+   {treeEditing&&<><div hidden={!!treePick}><FileCatalogEditor archive={fileArchive} nodeId={treeNode} onNavigate={setTreeNode} carts={editableCarts} index={index} onPickMaterials={beginTreePick} loading={sources.loading}/></div>{treePick&&<div className="rg-breadcrumb"><h3>AGGIUNGI MATERIALI / {fileArchive.doc.draft.find(n=>n.id===treePick)?.name}</h3><button type="button" className="rg-btn" onClick={()=>{if(!selectedCount||confirm('Annullare le spunte di questa ricerca?'))endTreePick()}}>INDIETRO</button></div>}{treePick&&fileArchive.status&&<p className="rg-msg">{fileArchive.status}</p>}</>}
+   {treeOperational&&<div className="rg-work-browser"><div className="rg-breadcrumb"><h3>{['CATALOGO PERSONALIZZATO',...treePath(treePublished,treeBrowseNode?.id).map(n=>n.name)].join(' / ')}</h3>{treeBrowseNode&&<button type="button" className="rg-btn" onClick={()=>navigateTree(treeBrowseNode.parent)}>INDIETRO</button>}</div>{!fileArchive.ready?<p className="rg-muted">{fileArchive.status||'CARICAMENTO CATALOGO ONLINE…'} <button type="button" className="rg-chip" onClick={()=>switchCatalogView('editor')}>CREAZIONE CATALOGO</button></p>:!treePublished.length?<p className="rg-muted">Non hai ancora pubblicato file. Crea la struttura e premi AGGIORNA CATALOGO. <button type="button" className="rg-chip" onClick={()=>switchCatalogView('editor')}>CREAZIONE CATALOGO</button></p>:<>{treeBrowseNode&&treeBrowseChildren.length>0&&<button type="button" className="rg-btn rg-primary" onClick={()=>{setTreeAll(v=>!v);setFiltersOpen(!treeAll);clearTechnical()}}>{treeAll?'MOSTRA SOLO MATERIALI DIRETTI':'TUTTI I MATERIALI DELLA CARTELLA'}</button>}<div className="rg-tiles">{treeBrowseChildren.map(treeTile)}</div></>}</div>}
    {personalMode&&<><div hidden={!!editableCart}><EditableCatalog carts={editableCarts} index={index} loading={sources.loading} onOpen={openEditable}/></div>{editableCart&&<div className="rg-breadcrumb"><h3>CATALOGO MODIFICABILE / {editableCart.label||editCart?.name}</h3><button type="button" className="rg-btn" onClick={closeEditable}>INDIETRO</button></div>}</>}
    {scope==='catalogo'&&catalogView==='guided'&&(!text(q)||workChoice)&&<WorkMenu config={workConfig} setConfig={setWorkConfig} catalog={workCatalog} index={index} choice={workChoice} onChoose={chooseWork} showUnverified={showUnverified} setShowUnverified={setShowUnverified} stock={effectiveWorkStock} note={workNotice}/>}
    {scope==='catalogo'&&catalogView==='original'&&!text(q)&&<div className="rg-work-browser"><div className="rg-breadcrumb"><h3>{['CARRELLI ORIGINALI',currentEnv?.name,currentCart?.name].filter(Boolean).join(' / ')}</h3>{currentEnv&&<button type="button" className="rg-btn" onClick={()=>cart?chooseCart(''):chooseEnv('')}>INDIETRO</button>}</div>{!currentEnv?<div className="rg-tiles">{envs.map(e=>browseTile(e.name,e.carts.flatMap(c=>c.ids),()=>chooseEnv(e.id),e.id))}</div>:!cart?<><button type="button" className="rg-btn rg-primary" onClick={()=>chooseCart('__all__')}>TUTTI I MATERIALI DELL'AMBIENTE</button><div className="rg-tiles">{[...currentEnv.carts].sort((a,b)=>cmp.compare(a.name,b.name)).map(c=>browseTile(c.name,c.ids,()=>chooseCart(c.id),c.id))}</div></>:null}</div>}
-  {!personalMode&&<details className="rg-config"><summary>GESTIONE ARCHIVIO E IMPORTAZIONI</summary><div className="rg-tools"><button type="button" className="rg-btn rg-primary" onClick={connect}>{data?'AGGIORNA DAI MIEI AMBIENTI':'COLLEGA I MIEI AMBIENTI DI LAVORO'}</button><label className="rg-btn rg-light rg-file">{catalogBusy?'CARICAMENTO...':complete.length?'IMPORTA CATALOGO JSON':'CARICA ARCHIVIO COMPLETO (JSON)'}<input disabled={catalogBusy} type="file" accept=".json,application/json" onChange={file}/></label></div>{cloud.envs.length>0&&<p className="rg-muted">{cloud.envs.length} AMBIENTI SALVATI ONLINE · {uniqueCodes(cloud.rows).length} ARTICOLI · DISPONIBILI SU TUTTI I DISPOSITIVI</p>}{!complete.length&&<p className="rg-muted">Per aggiungere anche l'archivio completo di 4.972 articoli, importa Catalogo_220V.json su questo browser.</p>}{scope==='catalogo'&&<div className="rg-context"><label>AMBIENTE DI LAVORO<select value={currentEnv?.id||''} onChange={e=>chooseEnv(e.target.value)}><option value="">TUTTI I MATERIALI DEL CATALOGO</option>{envs.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>{currentEnv&&<label>CARRELLO DEL CATALOGO<select value={currentCart?.id||''} onChange={e=>chooseCart(e.target.value)}><option value="">TUTTE LE TIPOLOGIE</option>{[...currentEnv.carts].sort((a,b)=>cmp.compare(a.name,b.name)).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}</div>}{scope==='catalogo'&&currentEnv&&currentEnv.carts.length<=15&&<div className="rg-chips">{[...currentEnv.carts].sort((a,b)=>cmp.compare(a.name,b.name)).map(c=><button type="button" className={'rg-chip'+(cart===c.id?' rg-active':'')} key={c.id} aria-pressed={cart===c.id} onClick={()=>chooseCart(cart===c.id?'':c.id)}>{c.name}</button>)}</div>}</details>}
+  {!personalMode&&!treeEditing&&!treeOperational&&<details className="rg-config"><summary>GESTIONE ARCHIVIO E IMPORTAZIONI</summary><div className="rg-tools"><button type="button" className="rg-btn rg-primary" onClick={connect}>{data?'AGGIORNA DAI MIEI AMBIENTI':'COLLEGA I MIEI AMBIENTI DI LAVORO'}</button><label className="rg-btn rg-light rg-file">{catalogBusy?'CARICAMENTO...':complete.length?'IMPORTA CATALOGO JSON':'CARICA ARCHIVIO COMPLETO (JSON)'}<input disabled={catalogBusy} type="file" accept=".json,application/json" onChange={file}/></label></div>{cloud.envs.length>0&&<p className="rg-muted">{cloud.envs.length} AMBIENTI SALVATI ONLINE · {uniqueCodes(cloud.rows).length} ARTICOLI · DISPONIBILI SU TUTTI I DISPOSITIVI</p>}{!complete.length&&<p className="rg-muted">Per aggiungere anche l'archivio completo di 4.972 articoli, importa Catalogo_220V.json su questo browser.</p>}{scope==='catalogo'&&<div className="rg-context"><label>AMBIENTE DI LAVORO<select value={currentEnv?.id||''} onChange={e=>chooseEnv(e.target.value)}><option value="">TUTTI I MATERIALI DEL CATALOGO</option>{envs.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>{currentEnv&&<label>CARRELLO DEL CATALOGO<select value={currentCart?.id||''} onChange={e=>chooseCart(e.target.value)}><option value="">TUTTE LE TIPOLOGIE</option>{[...currentEnv.carts].sort((a,b)=>cmp.compare(a.name,b.name)).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}</div>}{scope==='catalogo'&&currentEnv&&currentEnv.carts.length<=15&&<div className="rg-chips">{[...currentEnv.carts].sort((a,b)=>cmp.compare(a.name,b.name)).map(c=><button type="button" className={'rg-chip'+(cart===c.id?' rg-active':'')} key={c.id} aria-pressed={cart===c.id} onClick={()=>chooseCart(cart===c.id?'':c.id)}>{c.name}</button>)}</div>}</details>}
   <div className="rg-layout rg-simple-layout" id="rg-work-results" style={{scrollMarginTop:100}}>
-    {filtersOpen&&(!personalMode||editCart)&&<div className="rg-panel rg-filter-drawer"><div className="rg-title"><h3>FILTRI</h3><button type="button" className="rg-btn rg-light" onClick={()=>setFiltersOpen(false)}>CHIUDI FILTRI</button></div>
+    {filtersOpen&&treeSearchVisible&&(!personalMode||editCart)&&<div className="rg-panel rg-filter-drawer"><div className="rg-title"><h3>FILTRI</h3><button type="button" className="rg-btn rg-light" onClick={()=>setFiltersOpen(false)}>CHIUDI FILTRI</button></div>
      {docMode&&<div className="rg-doc-filters">
      <SearchField label={scope==='carrelli'?'NOME CARRELLO / FORNITORE':'NUMERO BOLLA / NOME'} value={docFilters.name} onChange={v=>setDocFilter('name',v)} options={sortByLabels(matchingDocs.map(d=>d.title))}/>
      <SearchField label="CREATORE" value={docFilters.creator} onChange={v=>setDocFilter('creator',v)} options={sortByLabels(matchingDocs.map(d=>d.creator))}/>
@@ -517,7 +733,7 @@ export default function RicercaGuidata220({onInsert,onClose,disabled,existing=[]
     {results.length>limit&&<button className="rg-btn rg-light" type="button" onClick={()=>setLimit(n=>n+50)}>MOSTRA ALTRI MATERIALI</button>}
    </div>}
   </div>
-  {selectedCount>0&&<div className="rg-summary rg-selection-sticky"><div className="rg-title"><strong>{selectedCount} MATERIALI SELEZIONATI</strong><button type="button" className="rg-btn rg-light" onClick={()=>setExpanded(p=>({...p,picked:!p.picked}))}>{expanded.picked?'NASCONDI':'VEDI SELEZIONATI'}</button></div>{expanded.picked&&<div className="rg-picked">{selectedRows.map(r=><div key={r.key}><span><b>{r.code}</b> {r.description}</span><input type="number" step="any" min="0.001" aria-label={'Quantità selezionata '+r.code} value={r.qty} onChange={e=>qty(r,e.target.value)}/><button type="button" className="rg-chip" aria-label={'Togli '+r.code} onClick={()=>toggle(r)}>×</button></div>)}</div>}{onInsert&&<label className="rg-check"><input type="checkbox" checked={merge} onChange={e=>setMerge(e.target.checked)}/> SOMMA LE QUANTITÀ DEI CODICI GIÀ PRESENTI</label>}<div className="rg-tools">{onInsert&&<button type="button" className="rg-btn rg-green" disabled={disabled||!valid||saving} onClick={submit}>INSERISCI NELL’INTERVENTO</button>}{!personalMode&&<button type="button" className="rg-btn rg-primary" disabled={saving||sources.loading} onClick={()=>{setSaveEnv(workFamily?.name||workTarget?.name||currentEnv?.name||'');setSaveCart(workCart?.name||workTarget?.cart||'');setSaveOpen(v=>!v)}}>SALVA COME CARRELLO DEL CATALOGO</button>}</div>{saveOpen&&!personalMode&&<div className="rg-context"><label>AMBIENTE ESISTENTE O NUOVO<input value={saveEnv} onChange={e=>setSaveEnv(e.target.value)} list="rg-envs-save" placeholder="ES. MOTORI CANCELLO" maxLength={100} disabled={saving}/><datalist id="rg-envs-save">{envs.map(e=><option key={e.id} value={e.name}/>)}</datalist></label><label>NOME NUOVO CARRELLO<input value={saveCart} onChange={e=>setSaveCart(e.target.value)} placeholder="ES. MOTORI INTERRATI" maxLength={120} disabled={saving}/></label><button type="button" className="rg-btn rg-primary" disabled={saving||!valid||!text(saveEnv)||!text(saveCart)} onClick={saveCatalogCart}>{saving?'SALVATAGGIO…':'SALVA ONLINE'}</button><button type="button" className="rg-btn rg-light" disabled={saving} onClick={()=>setSaveOpen(false)}>ANNULLA</button></div>}{!valid&&<p className="rg-msg">Controlla le quantità.</p>}</div>}
+  {selectedCount>0&&(!treeEditing||treePick)&&<div className="rg-summary rg-selection-sticky"><div className="rg-title"><strong>{selectedCount} MATERIALI SELEZIONATI</strong><button type="button" className="rg-btn rg-light" onClick={()=>setExpanded(p=>({...p,picked:!p.picked}))}>{expanded.picked?'NASCONDI':'VEDI SELEZIONATI'}</button></div>{expanded.picked&&<div className="rg-picked">{selectedRows.map(r=><div key={r.key}><span><b>{r.code}</b> {r.description}</span><input type="number" step="any" min="0.001" aria-label={'Quantità selezionata '+r.code} value={r.qty} onChange={e=>qty(r,e.target.value)}/><button type="button" className="rg-chip" aria-label={'Togli '+r.code} onClick={()=>toggle(r)}>×</button></div>)}</div>}{onInsert&&!treePick&&<label className="rg-check"><input type="checkbox" checked={merge} onChange={e=>setMerge(e.target.checked)}/> SOMMA LE QUANTITÀ DEI CODICI GIÀ PRESENTI</label>}<div className="rg-tools">{treePick&&<button type="button" className="rg-btn rg-green" disabled={fileArchive.busy} onClick={addTreeSelection}>AGGIUNGI ALLA CARTELLA ({selectedCount})</button>}{onInsert&&!treePick&&<button type="button" className="rg-btn rg-green" disabled={disabled||!valid||saving} onClick={submit}>INSERISCI NELL’INTERVENTO</button>}{!personalMode&&!treeEditing&&!treeOperational&&<button type="button" className="rg-btn rg-primary" disabled={saving||sources.loading} onClick={()=>{setSaveEnv(workFamily?.name||workTarget?.name||currentEnv?.name||'');setSaveCart(workCart?.name||workTarget?.cart||'');setSaveOpen(v=>!v)}}>SALVA COME CARRELLO DEL CATALOGO</button>}</div>{saveOpen&&!personalMode&&!treeEditing&&!treeOperational&&<div className="rg-context"><label>AMBIENTE ESISTENTE O NUOVO<input value={saveEnv} onChange={e=>setSaveEnv(e.target.value)} list="rg-envs-save" placeholder="ES. MOTORI CANCELLO" maxLength={100} disabled={saving}/><datalist id="rg-envs-save">{envs.map(e=><option key={e.id} value={e.name}/>)}</datalist></label><label>NOME NUOVO CARRELLO<input value={saveCart} onChange={e=>setSaveCart(e.target.value)} placeholder="ES. MOTORI INTERRATI" maxLength={120} disabled={saving}/></label><button type="button" className="rg-btn rg-primary" disabled={saving||!valid||!text(saveEnv)||!text(saveCart)} onClick={saveCatalogCart}>{saving?'SALVATAGGIO…':'SALVA ONLINE'}</button><button type="button" className="rg-btn rg-light" disabled={saving} onClick={()=>setSaveOpen(false)}>ANNULLA</button></div>}{!valid&&<p className="rg-msg">Controlla le quantità.</p>}</div>}
  </section>
  return createPortal(page,document.body)
 }

@@ -366,6 +366,21 @@ function treeCopy(nodes,id,parent,newName){
  const branch=treeBranch(nodes,id),map=new Map(branch.map(n=>[n.id,treeId()]))
  return branch.map(n=>({...n,id:map.get(n.id),parent:n.id===id?parent:map.get(n.parent),name:n.id===id?(newName||n.name):n.name,keys:[...n.keys]}))
 }
+/* Publish only the saved copies and their destination path; preserve other unpublished edits. */
+function publishSavedCartNodes(draft,published,ids){
+ const wanted=new Set(ids),next=[...published],positions=new Map(next.map((n,i)=>[n.id,i]))
+ for(const id of ids){
+  const path=treePath(draft,id)
+  if(!path.length)throw Error('CARTELLA DI DESTINAZIONE NON DISPONIBILE.')
+  for(const node of path){
+   const idx=positions.get(node.id)
+   if(idx!==undefined){if(wanted.has(node.id)){const existing=next[idx];next[idx]={...existing,keys:[...node.keys],...(node.sourceCartId?{sourceCartId:node.sourceCartId}:{})}}continue}
+   const saved=wanted.has(node.id)?{...node,keys:[...node.keys]}:{id:node.id,name:node.name,parent:node.parent,keys:[]}
+   positions.set(node.id,next.length);next.push(saved)
+  }
+ }
+ return next
+}
 function treeDownload(filename,payload){
  const a=document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}))
  a.href=url;a.download=filename.replace(/[\\/:*?"<>|]/g,'_')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)
@@ -742,14 +757,18 @@ export default function RicercaGuidata220({onInsert,onClose,disabled,existing=[]
  const directQueue=directSession.edits.filter(e=>e.picked&&!directMoved.has(e.id))
  const directTarget=directNodes.find(n=>n.id===directSession.target)
  const directBranch=directTarget?treeBranch(directNodes,directTarget.id):[]
- const directInserted=directBranch.filter(n=>n.sourceCartId).length
- const directMaterialCount=new Set(directBranch.flatMap(n=>n.keys)).size
+ const directPublishedIds=new Set(fileArchive.doc.published.filter(n=>n.sourceCartId).map(n=>n.id))
+ const directPending=directBranch.filter(n=>n.sourceCartId&&!directPublishedIds.has(n.id))
+ const directSavedBranch=directTarget?treeBranch(fileArchive.doc.published,directTarget.id):[]
+ const directInserted=directSavedBranch.filter(n=>n.sourceCartId).length
+ const directMaterialCount=new Set(directSavedBranch.flatMap(n=>n.keys)).size
+ const directSaveCount=directQueue.length+directPending.length
+ const directTargetPublished=!!directTarget&&fileArchive.doc.published.some(n=>n.id===directTarget.id)
  const directSource=currentCart?directLookup.get('catalog:'+currentCart.id):null
  const directEdit=directSource?directEdits.get(directSource.id):null
  const directExcluded=new Set(directEdit?.excluded||[])
  const directKept=directSource?directSource.keys.filter(k=>!directExcluded.has(k)):[]
  const directEditable=!!directSource&&fileArchive.ready&&!fileArchive.busy&&!sources.loading&&!directMoved.has(directSource.id)
- const directChanged=JSON.stringify(directNodes)!==JSON.stringify(fileArchive.doc.published)
  function directChange(update){
   const next=update(directRef.current);directRef.current=next;setDirectSession(next)
   if(fileArchive.key){try{localStorage.setItem(CART_BUILDER_KEY+fileArchive.key.slice(0,20),JSON.stringify(next))}catch{setDirectNotice('ATTENZIONE: LE SPUNTE NON SONO SALVABILI IN QUESTO BROWSER. SPOSTA I CARRELLI PRIMA DI CHIUDERE.')}}
@@ -770,18 +789,22 @@ export default function RicercaGuidata220({onInsert,onClose,disabled,existing=[]
   const old=directNodes.find(n=>n.parent===null&&norm(n.name)===norm(name))
   if(old){directChange(s=>({...s,target:old.id}));setDirectName('');setDirectNotice('AMBIENTE GIÀ ESISTENTE: SELEZIONATO.');return}
   const id=treeId()
-  if(await fileArchive.save({...fileArchive.doc,draft:[...directNodes,{id,parent:null,name,keys:[]}]},'AMBIENTE CREATO E SALVATO ONLINE.')){directChange(s=>({...s,target:id}));setDirectName('');setDirectNotice('')}
+  const node={id,parent:null,name,keys:[]}
+  if(await fileArchive.save({...fileArchive.doc,draft:[...directNodes,node],published:[...fileArchive.doc.published,node]},'AMBIENTE CREATO IN CATALOGO PERSONALIZZATO / '+name+'.')){directChange(s=>({...s,target:id}));setDirectName('');setDirectNotice('')}
  }
  async function directMove(){
-  if(!directTarget||!directQueue.length||!fileArchive.ready||fileArchive.busy||sources.loading)return
+  if(!directTarget||!directSaveCount||!fileArchive.ready||fileArchive.busy||sources.loading)return
   if(directQueue.some(e=>!directLookup.has(e.id)||!e.keys.length||e.keys.some(k=>!directLookup.get(e.id).keys.includes(k)))){setDirectNotice('UN CARRELLO È CAMBIATO: RIAPRILO E CONFERMALO PRIMA DI SPOSTARLO.');return}
   const used=new Set(treeChildren(directNodes,directTarget.id).map(n=>norm(n.name))),next=[...directNodes]
   for(const e of directQueue){const c=directLookup.get(e.id),base=(text(e.name)||c.name).toUpperCase().slice(0,132);let title=base,i=2;while(used.has(norm(title)))title=base+' ('+(i++)+')';used.add(norm(title));next.push({id:treeId(),parent:directTarget.id,name:title,keys:uniq(e.keys),sourceCartId:e.id})}
-  const done=new Set(directQueue.map(e=>e.id)),n=directQueue.length
-  if(await fileArchive.save({...fileArchive.doc,draft:next},n+' CARRELLI SPOSTATI IN '+directTarget.name+'.')){directChange(s=>({...s,edits:s.edits.filter(e=>!done.has(e.id))}));setDirectReview(false);setDirectNotice('COPIE SALVATE. PREMI AGGIORNA CATALOGO PER RENDERLE UTILIZZABILI.');if(directSource&&done.has(directSource.id))chooseCart('')}
+  const done=new Set(directQueue.map(e=>e.id)),n=directSaveCount
+  const ids=[...directPending.map(x=>x.id),...next.slice(directNodes.length).map(x=>x.id)]
+  const published=publishSavedCartNodes(next,fileArchive.doc.published,ids)
+  const destination=treePath(published,directTarget.id).map(x=>x.name).join(' / ')
+  if(await fileArchive.save({...fileArchive.doc,draft:next,published},n+' CARRELLI SALVATI IN CATALOGO PERSONALIZZATO / '+destination+'.')){directChange(s=>({...s,edits:s.edits.filter(e=>!done.has(e.id))}));setDirectReview(false);if(directSource&&done.has(directSource.id))chooseCart('');setDirectNotice('SALVATAGGIO COMPLETATO. PREMI APRI AMBIENTE PER TROVARE I CARRELLI.')}
  }
- async function directPublish(){if(directChanged&&!fileArchive.busy&&fileArchive.ready){if(await fileArchive.save({...fileArchive.doc,published:directNodes.map(n=>({...n,keys:[...n.keys]}))},'CATALOGO PERSONALIZZATO AGGIORNATO.'))setDirectNotice('')}}
- function confirmDirectCart(){if(!directEditable||!directKept.length)return;directSelect(directSource,true);chooseCart('');setDirectNotice('CARRELLO SELEZIONATO.');requestAnimationFrame(()=>document.querySelector('.rg-direct-panel')?.scrollIntoView({block:'start'}))}
+ function directOpenTarget(){const id=directTarget?.id;switchCatalogView('published');if(id&&directTargetPublished)setTreeBrowse(id)}
+ function confirmDirectCart(){if(!directEditable||!directKept.length)return;directSelect(directSource,true);chooseCart('');setDirectNotice('CARRELLO SELEZIONATO. PREMI SALVA CARRELLI PER INSERIRLO NELL’AMBIENTE.');requestAnimationFrame(()=>document.querySelector('.rg-direct-panel')?.scrollIntoView({block:'start'}))}
  function toggleDirectMode(){
   if(directMode){setPersonalizing(false);setDirectReview(false);setDirectNotice('');return}
   if(catalogView!=='original')switchCatalogView('original')
@@ -914,12 +937,13 @@ export default function RicercaGuidata220({onInsert,onClose,disabled,existing=[]
      {!fileArchive.ready?<><p className="rg-muted">{fileArchive.status||'CARICAMENTO ARCHIVIO ONLINE…'}</p><button type="button" className="rg-btn rg-light" disabled={fileArchive.busy} onClick={fileArchive.refresh}>RIPROVA</button></>:<>
       <div className="rg-tools"><input type="text" aria-label="NOME NUOVO AMBIENTE" placeholder="NOME NUOVO AMBIENTE" maxLength={150} value={directName} disabled={fileArchive.busy} onChange={e=>setDirectName(e.target.value.toUpperCase())}/><button type="button" className="rg-btn rg-primary" disabled={fileArchive.busy||!text(directName)} onClick={directCreateEnv}>CREA AMBIENTE</button></div>
       {directNodes.length>0&&<div className="rg-tools"><label htmlFor="rg-direct-target"><b>DESTINAZIONE</b></label><select id="rg-direct-target" value={directTarget?.id||''} disabled={fileArchive.busy} onChange={e=>directChange(s=>({...s,target:e.target.value}))}><option value="">SCEGLI AMBIENTE O CARTELLA</option>{directNodes.map(n=>({id:n.id,path:treePath(directNodes,n.id).map(x=>x.name).join(' / ')})).sort((a,b)=>cmp.compare(a.path,b.path)).map(n=><option key={n.id} value={n.id}>{n.path}</option>)}</select></div>}
-      {directTarget&&<div className="rg-direct-counts"><span>{directInserted} CARRELLI INSERITI</span><span>{directMaterialCount} MATERIALI INSERITI</span></div>}
-      <div className="rg-tools"><button type="button" className={'rg-btn '+(directReview?'rg-primary':'rg-green')} onClick={()=>setDirectReview(v=>!v)}>{directReview?'CONTINUA A SCEGLIERE':'CARRELLI SELEZIONATI ('+directQueue.length+')'}</button>{directChanged&&<button type="button" className="rg-btn rg-primary" disabled={fileArchive.busy} onClick={directPublish}>AGGIORNA CATALOGO</button>}{!directChanged&&directNodes.length>0&&<button type="button" className="rg-btn rg-light" onClick={()=>switchCatalogView('published')}>VEDI CATALOGO PERSONALIZZATO</button>}</div>
+      {directTarget&&<><div className="rg-direct-counts"><span>CATALOGO PERSONALIZZATO / {treePath(directNodes,directTarget.id).map(n=>n.name).join(' / ')}</span></div><div className="rg-direct-counts"><span>{directInserted} CARRELLI SALVATI</span><span>{directMaterialCount} MATERIALI</span>{directPending.length>0&&<span>{directPending.length} CARRELLI DA SALVARE</span>}</div></>}
+      <div className="rg-tools"><button type="button" className="rg-btn rg-green" style={{minHeight:50,flex:'1 1 220px'}} disabled={!directTarget||!directSaveCount||fileArchive.busy||sources.loading} onClick={directMove}>{fileArchive.busy?'SALVATAGGIO…':'SALVA CARRELLI ('+directSaveCount+')'+(directTarget?' IN '+directTarget.name:'')}</button><button type="button" className="rg-btn rg-light" onClick={()=>setDirectReview(v=>!v)}>{directReview?'CONTINUA A SCEGLIERE':'CARRELLI SELEZIONATI ('+directQueue.length+')'}</button>{directTargetPublished?<button type="button" className="rg-btn rg-primary" disabled={fileArchive.busy} onClick={directOpenTarget}>APRI AMBIENTE</button>:<button type="button" className="rg-btn rg-light" onClick={()=>switchCatalogView('published')}>CATALOGO PERSONALIZZATO</button>}</div>
+      {!directTarget&&directQueue.length>0&&<p className="rg-muted">CREA O SCEGLI L’AMBIENTE PER SALVARE I CARRELLI.</p>}
       {fileArchive.status&&<p className="rg-muted" role="status">{fileArchive.status.toUpperCase()}</p>}{fileArchive.status?.includes('altro dispositivo')&&<button type="button" className="rg-btn" disabled={fileArchive.busy} onClick={fileArchive.refresh}>SINCRONIZZA</button>}
      </>}
      {directNotice&&<p className="rg-msg" role="status">{directNotice}</p>}
-     {directReview&&<><h3>CARRELLI SELEZIONATI ({directQueue.length})</h3>{!directQueue.length?<p className="rg-muted">NESSUN CARRELLO SELEZIONATO.</p>:<>{directQueue.map(e=><div className="rg-direct-row" key={e.id}><div className="rg-tools"><input type="text" aria-label={'NOME CARRELLO '+(directLookup.get(e.id)?.name||'')} value={e.name??directLookup.get(e.id)?.name??''} maxLength={150} onChange={v=>directPatch(e.id,{name:v.target.value.toUpperCase()})} disabled={fileArchive.busy}/><button type="button" className="rg-btn rg-light" disabled={!directLookup.has(e.id)||fileArchive.busy} onClick={()=>directOpenQueued(e)}>MODIFICA</button><button type="button" className="rg-btn rg-light" disabled={fileArchive.busy} onClick={()=>directPatch(e.id,{picked:false})}>TOGLI</button></div><small>{e.keys.length} MATERIALI · {e.excluded.length} ESCLUSI · {directLookup.get(e.id)?.origin||'ARCHIVIO DA AGGIORNARE'}</small></div>)}<div className="rg-tools"><button type="button" className="rg-btn rg-green" disabled={!directTarget||fileArchive.busy||sources.loading||!fileArchive.ready} onClick={directMove}>SPOSTA ({directQueue.length}){directTarget?' IN '+directTarget.name:''}</button></div>{!directTarget&&<p className="rg-muted">CREA O SCEGLI L’AMBIENTE DI DESTINAZIONE SOPRA.</p>}</>}</>}
+     {directReview&&<><h3>CARRELLI SELEZIONATI ({directQueue.length})</h3>{!directQueue.length?<p className="rg-muted">NESSUN CARRELLO SELEZIONATO.</p>:<>{directQueue.map(e=><div className="rg-direct-row" key={e.id}><div className="rg-tools"><input type="text" aria-label={'NOME CARRELLO '+(directLookup.get(e.id)?.name||'')} value={e.name??directLookup.get(e.id)?.name??''} maxLength={150} onChange={v=>directPatch(e.id,{name:v.target.value.toUpperCase()})} disabled={fileArchive.busy}/><button type="button" className="rg-btn rg-light" disabled={!directLookup.has(e.id)||fileArchive.busy} onClick={()=>directOpenQueued(e)}>MODIFICA</button><button type="button" className="rg-btn rg-light" disabled={fileArchive.busy} onClick={()=>directPatch(e.id,{picked:false})}>TOGLI</button></div><small>{e.keys.length} MATERIALI · {e.excluded.length} ESCLUSI · {directLookup.get(e.id)?.origin||'ARCHIVIO DA AGGIORNARE'}</small></div>)}</>}</>}
     </div></>}
   {sources.loading&&<p className="rg-muted" role="status">CARICAMENTO BOLLE, CARRELLI E PREFERITI… {recentRows.length>0?'Gli ultimi materiali sono già disponibili.':''}</p>}
   {sources.error&&<p className="rg-msg" role="status">{sources.error}</p>}

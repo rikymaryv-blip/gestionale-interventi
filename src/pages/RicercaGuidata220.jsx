@@ -333,8 +333,8 @@ function validateTreeNodes(raw){
   const id=text(x?.id),name=text(x?.name),parent=x?.parent==null?null:text(x.parent)
   if(!id||id.length>120||ids.has(id)||!name||name.length>150||!Array.isArray(x.keys)||x.keys.length>20000)throw Error('Cartella non valida.')
   const keys=uniq(x.keys.map(k=>text(k)).filter(k=>k&&k.length<=250))
-  const sourceCartId=text(x.sourceCartId),note=typeof x.note==='string'?x.note.slice(0,TREE_NOTE_LIMIT):''
-  const n={id,name,parent,keys,...(sourceCartId&&sourceCartId.length<=500?{sourceCartId}:{}),...(note?{note}:{})};ids.set(id,n);return n
+  const sourceCartId=text(x.sourceCartId),note=typeof x.note==='string'?x.note.slice(0,TREE_NOTE_LIMIT):'',coverKey=text(x.coverKey)
+  const n={id,name,parent,keys,...(sourceCartId&&sourceCartId.length<=500?{sourceCartId}:{}),...(note?{note}:{}),...(coverKey&&coverKey.length<=250?{coverKey}:{})};ids.set(id,n);return n
  })
  const done=new Set()
  for(const n of nodes){
@@ -375,8 +375,8 @@ function publishSavedCartNodes(draft,published,ids){
   if(!path.length)throw Error('CARTELLA DI DESTINAZIONE NON DISPONIBILE.')
   for(const node of path){
    const idx=positions.get(node.id)
-   if(idx!==undefined){if(wanted.has(node.id)){const existing=next[idx];next[idx]={...existing,keys:[...node.keys],...(node.sourceCartId?{sourceCartId:node.sourceCartId}:{}),...(node.note?{note:node.note}:{})}}continue}
-   const saved=wanted.has(node.id)?{...node,keys:[...node.keys]} :{id:node.id,name:node.name,parent:node.parent,keys:[],...(node.note?{note:node.note}:{})}
+   if(idx!==undefined){if(wanted.has(node.id)){const existing=next[idx];next[idx]={...existing,keys:[...node.keys],...(node.sourceCartId?{sourceCartId:node.sourceCartId}:{}),...(node.note?{note:node.note}:{}),...(node.coverKey?{coverKey:node.coverKey}:{})}}continue}
+   const saved=wanted.has(node.id)?{...node,keys:[...node.keys]} :{id:node.id,name:node.name,parent:node.parent,keys:[],...(node.note?{note:node.note}:{}),...(node.coverKey?{coverKey:node.coverKey}:{})}
    positions.set(node.id,next.length);next.push(saved)
   }
  }
@@ -403,12 +403,40 @@ function movePersonalNode(doc,id,parent){
  }
  return {...doc,draft:doc.draft.map(n=>n.id===id?{...n,parent}:n),published:doc.published.map(n=>n.id===id?{...n,parent}:n)}
 }
+/* Validate the full selection before saving: the whole move is applied in one archive revision. */
+function movePersonalNodes(doc,ids,parent){
+ const selected=uniq(ids)
+ if(!selected.length)throw Error('SELEZIONA ALMENO UN CARRELLO.')
+ const nodes=selected.map(id=>doc.published.find(n=>n.id===id))
+ if(nodes.some(n=>!n))throw Error('UN CARRELLO NON È PIÙ DISPONIBILE. AGGIORNA IL CATALOGO.')
+ const selectedSet=new Set(selected)
+ for(const id of selected)for(const tree of [doc.draft,doc.published]){
+  if(treeBranch(tree,id).some(n=>n.id!==id&&selectedSet.has(n.id)))throw Error('NON SELEZIONARE CONTEMPORANEAMENTE UNA CARTELLA E UNA SUA SOTTOCARTELLA.')
+ }
+ let next=doc
+ for(const n of nodes){try{next=movePersonalNode(next,n.id,parent)}catch(e){throw Error(n.name.toUpperCase()+': '+e.message)}}
+ return next
+}
 /* Notes belong to the personal node, not to the underlying article or original cart. */
 function savePersonalNodeNote(doc,id,value){
  if(!doc.published.some(n=>n.id===id))throw Error('CARTELLA NON DISPONIBILE.')
  const note=String(value||'').toUpperCase().slice(0,TREE_NOTE_LIMIT).trim()
  const update=nodes=>nodes.map(n=>{if(n.id!==id)return n;const next={...n};if(note)next.note=note;else delete next.note;return next})
  return {...doc,draft:update(doc.draft),published:update(doc.published)}
+}
+/* An environment cover points to an existing article photo in its own branch. */
+function savePersonalNodeCover(doc,id,key){
+ const node=doc.published.find(n=>n.id===id)
+ if(!node)throw Error('AMBIENTE NON DISPONIBILE.')
+ const coverKey=text(key)
+ if(coverKey&&(!treeBranch(doc.published,id).some(n=>n.keys.includes(coverKey))||coverKey.length>250))throw Error('LA FOTO NON APPARTIENE PIÙ ALL’AMBIENTE.')
+ const update=nodes=>nodes.map(n=>{if(n.id!==id)return n;const next={...n};if(coverKey)next.coverKey=coverKey;else delete next.coverKey;return next})
+ return {...doc,draft:update(doc.draft),published:update(doc.published)}
+}
+function personalNodePhoto(nodes,node,index){
+ const keys=uniq(treeBranch(nodes,node.id).flatMap(n=>n.keys)),rows=keys.map(k=>index.get(k)).filter(Boolean)
+ const chosen=node.coverKey&&keys.includes(node.coverKey)?index.get(node.coverKey):null
+ return chosen&&(haFoto(chosen.code)||safePhoto(chosen.photo))?chosen:rows.find(r=>haFoto(r.code)||safePhoto(r.photo))||rows[0]
 }
 function treeDownload(filename,payload){
  const a=document.createElement('a'),url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:'application/json'}))
@@ -474,6 +502,29 @@ function PersonalFolderNote({node,archive}){
   {!editing&&saved&&<p className="rg-personal-note-text">{saved}</p>}
   {editing&&<><textarea aria-label={'NOTA '+node.name} placeholder="SCRIVI UNA NOTA..." maxLength={TREE_NOTE_LIMIT} value={value} disabled={archive.busy} onChange={e=>{setValue(e.target.value.toUpperCase().slice(0,TREE_NOTE_LIMIT));setNotice('');setAttempted(false)}}/><div className="rg-tools"><button type="button" className="rg-btn rg-green" disabled={!dirty||archive.busy||!archive.ready} onClick={saveNote}>{archive.busy?'SALVATAGGIO…':'SALVA NOTA'}</button><button type="button" className="rg-btn rg-light" disabled={archive.busy} onClick={()=>{setValue(saved);setEditing(false);setNotice('');setAttempted(false)}}>ANNULLA</button>{dirty&&<span className="rg-personal-note-status">NOTA DA SALVARE</span>}</div></>}
   {notice&&<p className="rg-personal-note-status" role="status">{notice}</p>}{attempted&&!notice&&archive.status&&<p className="rg-personal-note-status" role="status">{archive.status.toUpperCase()}</p>}{attempted&&archive.status?.includes('altro dispositivo')&&<button type="button" className="rg-btn rg-light" disabled={archive.busy} onClick={archive.refresh}>SINCRONIZZA</button>}
+ </div>
+}
+function PersonalFolderCover({node,archive,index}){
+ const [open,setOpen]=useState(false),[choice,setChoice]=useState(node.coverKey||''),[limit,setLimit]=useState(24),[notice,setNotice]=useState(''),[attempted,setAttempted]=useState(false)
+ const options=useMemo(()=>{
+  if(!open)return []
+  const nodes=archive.doc.published,branch=treeBranch(nodes,node.id),seen=new Set(),out=[]
+  for(const n of branch){
+   const key=n.keys.find(k=>{const row=index.get(k);return k===n.coverKey&&row&&(haFoto(row.code)||safePhoto(row.photo))})||n.keys.find(k=>{const row=index.get(k);return row&&(haFoto(row.code)||safePhoto(row.photo))})
+   if(key&&!seen.has(key)){seen.add(key);out.push({key,row:index.get(key),name:treePath(nodes,n.id).map(x=>x.name).join(' / ')})}
+  }
+  return out
+ },[open,archive.doc.published,node.id,index])
+ const validChoice=!choice||options.some(o=>o.key===choice)||choice===node.coverKey
+ async function saveCover(){
+  if(!archive.ready||archive.busy||!validChoice||choice===(node.coverKey||''))return
+  setAttempted(true);setNotice('')
+  let next;try{next=savePersonalNodeCover(archive.doc,node.id,choice)}catch(e){setNotice(e.message);return}
+  if(await archive.save(next,'FOTO AMBIENTE SALVATA.')){setOpen(false);setAttempted(false);setNotice('FOTO AMBIENTE SALVATA')}
+ }
+ return <div className="rg-personal-cover"><style>{'.rg-personal-cover{margin:8px 0}.rg-personal-cover-select{background:#fff;border:1px solid #cbd6da;border-radius:10px;padding:12px;margin:8px 0}.rg-personal-cover-select h3{margin:0 0 8px;color:#21647d}.rg-personal-cover-select .rg-tile-photo{height:clamp(85px,12vw,150px)}.rg-personal-cover-select .rg-tile-name{font-size:clamp(11px,1.4vw,16px)}.rg-personal-cover-select .rg-cover-chosen{outline:2px solid #24846b;background:#e8f5ef}'}</style>
+ <div className="rg-tools"><button type="button" className="rg-btn rg-light" disabled={archive.busy} onClick={()=>{setOpen(v=>!v);setChoice(node.coverKey||'');setLimit(24);setNotice('');setAttempted(false)}}>{open?'CHIUDI SCELTA FOTO':'SCEGLI FOTO AMBIENTE'}</button>{notice&&!open&&<span className="rg-muted" role="status">{notice}</span>}</div>
+ {open&&<div className="rg-personal-cover-select"><h3>SCEGLI LA FOTO DI UN CARRELLO</h3>{!options.length&&<p className="rg-muted">NON CI SONO ANCORA FOTO DISPONIBILI NEI CARRELLI.</p>}<div className="rg-tiles">{options.slice(0,limit).map(o=><button type="button" key={o.key} className={'rg-tile'+(choice===o.key?' rg-cover-chosen':'')} aria-pressed={choice===o.key} aria-label={'SCEGLI FOTO '+o.name} disabled={archive.busy} onClick={()=>{setChoice(o.key);setNotice('')}}><div className="rg-tile-photo"><ProductPhoto row={o.row} size={120}/></div><div className="rg-tile-name">{o.name.split(' / ').slice(-2).join(' / ')}{choice===o.key?<span aria-hidden="true">✓</span>:null}</div></button>)}</div>{options.length>limit&&<button type="button" className="rg-btn rg-light" onClick={()=>setLimit(n=>n+24)}>ALTRE FOTO</button>}<div className="rg-tools"><button type="button" className="rg-btn rg-green" disabled={archive.busy||!validChoice||choice===(node.coverKey||'')} onClick={saveCover}>{archive.busy?'SALVATAGGIO…':'SALVA FOTO AMBIENTE'}</button>{(choice||node.coverKey)&&<button type="button" className="rg-btn rg-light" disabled={archive.busy} onClick={()=>setChoice('')}>FOTO AUTOMATICA</button>}<button type="button" className="rg-btn rg-light" disabled={archive.busy} onClick={()=>{setOpen(false);setNotice('');setAttempted(false)}}>ANNULLA</button></div>{notice&&<p className="rg-msg" role="status">{notice}</p>}{attempted&&!notice&&archive.status&&<p className="rg-msg" role="status">{archive.status.toUpperCase()}</p>}{attempted&&archive.status?.includes('altro dispositivo')&&<button type="button" className="rg-btn rg-light" disabled={archive.busy} onClick={archive.refresh}>SINCRONIZZA</button>}</div>}
  </div>
 }
 function FileCatalogEditor({archive,nodeId,onNavigate,carts,index,onPickMaterials,loading}){
@@ -730,13 +781,14 @@ export default function RicercaGuidata220({onInsert,onClose,disabled,existing=[]
  const [treeNode,setTreeNode]=useState(null),[treeBrowse,setTreeBrowse]=useState(null),[treePick,setTreePick]=useState(null),[treeAll,setTreeAll]=useState(false)
  const treePreviousSelection=useRef(null)
  const [treeDeleteId,setTreeDeleteId]=useState(null),[treeDeleteNotice,setTreeDeleteNotice]=useState(''),[treeDeleteAttempted,setTreeDeleteAttempted]=useState(false)
- const [treeMoveId,setTreeMoveId]=useState(null),[treeMoveTarget,setTreeMoveTarget]=useState('')
+ const [treeMoveIds,setTreeMoveIds]=useState([]),[treeMoveTarget,setTreeMoveTarget]=useState(''),[treePickedIds,setTreePickedIds]=useState([])
  const [builderStartGroup,setBuilderStartGroup]=useState('')
  const [personalizing,setPersonalizing]=useState(false),[directReview,setDirectReview]=useState(false),[directName,setDirectName]=useState(''),[directNotice,setDirectNotice]=useState(''),[directShowMoved,setDirectShowMoved]=useState(false)
  const directMode=personalizing&&scope==='catalogo'&&catalogView==='original'
  const treeEditing=scope==='catalogo'&&catalogView==='editor',treeOperational=scope==='catalogo'&&catalogView==='published',treeBuilder=scope==='catalogo'&&catalogView==='builder'
  const fileArchive=useFileArchive(treeEditing||treeOperational||treeBuilder||directMode)
  const treePublished=fileArchive.doc.published,treeBrowseNode=treePublished.find(n=>n.id===treeBrowse),treeBrowseChildren=treeChildren(treePublished,treeBrowseNode?.id||null)
+ const treePickedNodes=treeBrowseChildren.filter(n=>treePickedIds.includes(n.id))
  const treeResultKeys=useMemo(()=>!treeBrowseNode?[]:(treeAll||!!text(q)||only)?uniq(treeBranch(treePublished,treeBrowseNode.id).flatMap(n=>n.keys)):treeBrowseNode.keys,[treePublished,treeBrowseNode,treeAll,q,only])
  const [saveOpen,setSaveOpen]=useState(false),[saveEnv,setSaveEnv]=useState(''),[saveCart,setSaveCart]=useState(''),[saving,setSaving]=useState(false)
  const [workTarget,setWorkTarget]=useState(null)
@@ -914,8 +966,8 @@ export default function RicercaGuidata220({onInsert,onClose,disabled,existing=[]
  const existingCodes=new Set(existing.map(materialKey))
  const valid=selectedRows.every(r=>Number.isFinite(qnum(r.qty))&&qnum(r.qty)>0&&qnum(r.qty)<=1000000)
  function clearTechnical(){setFilters({});setFamilyFilter(null);setExpanded({});setLimit(50);setDocLimit(25)}
- function reset(){setPersonalizing(false);setDirectReview(false);if(treePick)endTreePick();setEditableCart(null);setCatalogView('guided');setFiltersOpen(false);clearTechnical();setQ('');setOnly(false);setDocFilters(baseDocFilters);setDocId('');setEnv('');setCart('');setWorkChoice(null);setWorkNotice('')}
- function chooseScope(k){if(k===scope)return;setPersonalizing(false);setDirectReview(false);if(treePick)endTreePick();setEditableCart(null);setCatalogView('guided');setFiltersOpen(!!text(q));setScope(k);setDocFilters(baseDocFilters);setDocId('');setEnv('');setCart('');setWorkChoice(null);setWorkNotice('');clearTechnical()}
+ function reset(){setTreePickedIds([]);setTreeMoveIds([]);setTreeMoveTarget('');setPersonalizing(false);setDirectReview(false);if(treePick)endTreePick();setEditableCart(null);setCatalogView('guided');setFiltersOpen(false);clearTechnical();setQ('');setOnly(false);setDocFilters(baseDocFilters);setDocId('');setEnv('');setCart('');setWorkChoice(null);setWorkNotice('')}
+ function chooseScope(k){if(k===scope)return;setTreePickedIds([]);setTreeMoveIds([]);setTreeMoveTarget('');setPersonalizing(false);setDirectReview(false);if(treePick)endTreePick();setEditableCart(null);setCatalogView('guided');setFiltersOpen(!!text(q));setScope(k);setDocFilters(baseDocFilters);setDocId('');setEnv('');setCart('');setWorkChoice(null);setWorkNotice('');clearTechnical()}
  function query(value){if(text(value)&&!text(q))setFiltersOpen(true);if(!text(value)&&!workChoice&&!cart&&!editableCart&&!treePick&&!treeBrowseNode)setFiltersOpen(false);setQ(value);clearTechnical()}
  function typeFamily(value,exact=false){setFamilyFilter({value,exact});setFilters({});setExpanded({});setLimit(50);setDocLimit(25)}
  function chooseEnv(id){if(directMode){setQ('');setOnly(false);setDirectNotice('');setDirectReview(false)}setFiltersOpen(false);setCatalogView('original');setWorkTarget(null);setWorkChoice(null);setWorkNotice('');setEnv(id);setCart('');clearTechnical()}
@@ -951,7 +1003,7 @@ export default function RicercaGuidata220({onInsert,onClose,disabled,existing=[]
  }
  function submit(){if(disabled||!selectedCount||!valid)return;const rows=selectedRows.map(r=>({codice:r.code,descrizione:r.description,quantita:qnum(r.qty)}));if(onInsert(rows,merge)!==false){setSelected({});onClose?.()}}
  const showResults=directMode?!!directSource&&!directReview:treeBuilder?false:treeEditing?!!treePick:treeOperational?!!treeBrowseNode&&(treeResultKeys.length>0||!treeBrowseChildren.length):personalMode?!!editCart:scope!=='catalogo'||!!workChoice||!!text(q)||only||!!familyFilter?.value||activeFilters.length>0||catalogView==='all'||(catalogView==='original'&&!!currentEnv&&!!cart)
- const switchCatalogView=v=>{setTreeMoveId(null);setTreeMoveTarget('');setTreeDeleteId(null);setTreeDeleteNotice('');setTreeDeleteAttempted(false);setPersonalizing(false);setDirectReview(false);if(treePick)endTreePick();if(v==='editor'||v==='published'||v==='builder'){setOnly(false);setTreeBrowse(null);setTreeAll(false)}setEditableCart(null);setSaveOpen(false);setWorkTarget(null);setFiltersOpen(false);setCatalogView(v);setWorkChoice(null);setEnv('');setCart('');setWorkNotice('');setQ('');clearTechnical()}
+ const switchCatalogView=v=>{setTreePickedIds([]);setTreeMoveIds([]);setTreeMoveTarget('');setTreeDeleteId(null);setTreeDeleteNotice('');setTreeDeleteAttempted(false);setPersonalizing(false);setDirectReview(false);if(treePick)endTreePick();if(v==='editor'||v==='published'||v==='builder'){setOnly(false);setTreeBrowse(null);setTreeAll(false)}setEditableCart(null);setSaveOpen(false);setWorkTarget(null);setFiltersOpen(false);setCatalogView(v);setWorkChoice(null);setEnv('');setCart('');setWorkNotice('');setQ('');clearTechnical()}
  const openEditable=(id,label)=>{setEditableCart({id,label});setQ('');setOnly(false);clearTechnical();setFiltersOpen(true);requestAnimationFrame(()=>document.getElementById('rg-work-results')?.scrollIntoView({block:'start',behavior:'smooth'}))}
  const closeEditable=()=>{setEditableCart(null);setQ('');setOnly(false);setFiltersOpen(false);clearTechnical()}
  function beginTreePick(id){
@@ -965,44 +1017,52 @@ export default function RicercaGuidata220({onInsert,onClose,disabled,existing=[]
   const next=fileArchive.doc.draft.map(n=>n.id===treePick?{...n,keys:uniq([...n.keys,...keys])}:n)
   if(await fileArchive.save({...fileArchive.doc,draft:next},'Materiali aggiunti alla cartella.'))endTreePick()
  }
- function navigateTree(id){setTreeMoveId(null);setTreeMoveTarget('');setTreeDeleteId(null);setTreeDeleteNotice('');setTreeDeleteAttempted(false);setTreeBrowse(id);setTreeAll(false);setQ('');setOnly(false);clearTechnical();const n=treePublished.find(n=>n.id===id);setFiltersOpen(!!n?.keys.length)}
+ function navigateTree(id){setTreePickedIds([]);setTreeMoveIds([]);setTreeMoveTarget('');setTreeDeleteId(null);setTreeDeleteNotice('');setTreeDeleteAttempted(false);setTreeBrowse(id);setTreeAll(false);setQ('');setOnly(false);clearTechnical();const n=treePublished.find(n=>n.id===id);setFiltersOpen(!!n?.keys.length)}
  function canDeletePersonalCart(n){return !!n&&(!!n.sourceCartId||!!n.parent&&n.keys.length>0)&&!treePublished.some(x=>x.parent===n.id)&&!fileArchive.doc.draft.some(x=>x.parent===n.id)}
- function askDeletePersonalCart(n){if(!canDeletePersonalCart(n)||fileArchive.busy||!fileArchive.ready)return;setTreeMoveId(null);setTreeMoveTarget('');setTreeDeleteId(n.id);setTreeDeleteNotice('');setTreeDeleteAttempted(false);requestAnimationFrame(()=>document.getElementById('rg-delete-personal-confirm')?.scrollIntoView({block:'nearest'}))}
+ function askDeletePersonalCart(n){if(!canDeletePersonalCart(n)||fileArchive.busy||!fileArchive.ready)return;setTreeMoveIds([]);setTreeMoveTarget('');setTreeDeleteId(n.id);setTreeDeleteNotice('');setTreeDeleteAttempted(false);requestAnimationFrame(()=>document.getElementById('rg-delete-personal-confirm')?.scrollIntoView({block:'nearest'}))}
  async function deletePersonalCart(){
   const n=treePublished.find(x=>x.id===treeDeleteId)
   if(!n||!fileArchive.ready||fileArchive.busy)return
   let next;try{next=removePersonalCart(fileArchive.doc,n.id)}catch(e){setTreeDeleteNotice(e.message);setTreeDeleteId(null);return}
   setTreeDeleteAttempted(true);setTreeDeleteNotice('')
   if(await fileArchive.save(next,'CARRELLO '+n.name+' ELIMINATO DAL CATALOGO PERSONALIZZATO.')){
-   setTreeDeleteId(null);if(treeBrowse===n.id){setTreeBrowse(n.parent);setTreeAll(false);setQ('');setOnly(false);setFiltersOpen(false);clearTechnical()}
+   setTreeDeleteId(null);setTreePickedIds(prev=>prev.filter(id=>id!==n.id));if(treeBrowse===n.id){setTreeBrowse(n.parent);setTreeAll(false);setQ('');setOnly(false);setFiltersOpen(false);clearTechnical()}
    if(directRef.current.target===n.id)directChange(prev=>({...prev,target:n.parent||''}))
    setTreeDeleteNotice('CARRELLO '+n.name+' ELIMINATO. L’ORIGINALE È INVARIATO.')
   }
  }
  const deletePersonalNode=treePublished.find(n=>n.id===treeDeleteId)
- const movePersonalSelection=treePublished.find(n=>n.id===treeMoveId)
- const moveExcluded=new Set(treeMoveId?[...treeBranch(treePublished,treeMoveId),...treeBranch(fileArchive.doc.draft,treeMoveId)].map(n=>n.id):[])
- const moveTargets=movePersonalSelection?treePublished.filter(n=>!n.sourceCartId&&!moveExcluded.has(n.id)&&n.id!==movePersonalSelection.parent&&fileArchive.doc.draft.some(d=>d.id===n.id&&!d.sourceCartId)).map(n=>({id:n.id,path:treePath(treePublished,n.id).map(x=>x.name).join(' / ')})).sort((a,b)=>cmp.compare(a.path,b.path)):[]
- function askMovePersonalNode(n){
-  if(!fileArchive.ready||fileArchive.busy)return
-  setTreeDeleteId(null);setTreeDeleteNotice('');setTreeDeleteAttempted(false);setTreeMoveId(n.id);setTreeMoveTarget('')
-  requestAnimationFrame(()=>document.getElementById('rg-move-personal-confirm')?.scrollIntoView({block:'nearest'}))
+ const movePersonalSelections=treeMoveIds.map(id=>treePublished.find(n=>n.id===id)).filter(Boolean)
+ const movePersonalSelection=movePersonalSelections[0]
+ const moveExcluded=new Set(treeMoveIds.flatMap(id=>[...treeBranch(treePublished,id),...treeBranch(fileArchive.doc.draft,id)].map(n=>n.id)))
+ const moveCurrentParents=new Set(movePersonalSelections.map(n=>n.parent))
+ const moveTargets=movePersonalSelection?treePublished.filter(n=>!n.sourceCartId&&!moveExcluded.has(n.id)&&!moveCurrentParents.has(n.id)&&fileArchive.doc.draft.some(d=>d.id===n.id&&!d.sourceCartId)).map(n=>({id:n.id,path:treePath(treePublished,n.id).map(x=>x.name).join(' / ')})).sort((a,b)=>cmp.compare(a.path,b.path)):[]
+ function startPersonalMove(ids){
+  if(!fileArchive.ready||fileArchive.busy||!ids.length)return
+  setTreeDeleteId(null);setTreeDeleteNotice('');setTreeDeleteAttempted(false);setTreeMoveIds(ids);setTreeMoveTarget('')
+  requestAnimationFrame(()=>document.getElementById('rg-move-personal-confirm')?.scrollIntoView({block:'start'}))
+ }
+ function askMovePersonalNode(n){startPersonalMove([n.id])}
+ function toggleTreePicked(id,checked){
+  if(fileArchive.busy||treeMoveIds.length)return
+  setTreePickedIds(prev=>checked?uniq([...prev,id]):prev.filter(k=>k!==id))
  }
  async function confirmMovePersonalNode(){
-  const n=movePersonalSelection,parent=treeMoveTarget==='__ROOT__'?null:treeMoveTarget
-  if(!n||!treeMoveTarget||!fileArchive.ready||fileArchive.busy)return
-  let next;try{next=movePersonalNode(fileArchive.doc,n.id,parent)}catch(e){setTreeDeleteNotice(e.message);return}
+  const parent=treeMoveTarget==='__ROOT__'?null:treeMoveTarget
+  if(!treeMoveIds.length||!treeMoveTarget||!fileArchive.ready||fileArchive.busy)return
+  let next;try{next=movePersonalNodes(fileArchive.doc,treeMoveIds,parent)}catch(e){setTreeDeleteNotice(e.message);return}
   const path=parent===null?'CATALOGO PERSONALIZZATO':treePath(next.published,parent).map(x=>x.name).join(' / ')
+  const label=treeMoveIds.length===1?movePersonalSelection.name.toUpperCase():treeMoveIds.length+' CARRELLI / CARTELLE'
   setTreeDeleteAttempted(true);setTreeDeleteNotice('')
-  if(await fileArchive.save(next,n.name+' SPOSTATO IN '+path+'.')){
-   setTreeMoveId(null);setTreeMoveTarget('');setTreeBrowse(parent);setTreeAll(false);setQ('');setOnly(false);setFiltersOpen(false);clearTechnical()
-   setTreeDeleteNotice(n.name+' SPOSTATO IN '+path+'. TUTTI I MATERIALI E LE SOTTOCARTELLE SONO CONSERVATI.')
+  if(await fileArchive.save(next,label+' SPOSTATI IN '+path+'.')){
+   setTreeMoveIds([]);setTreeMoveTarget('');setTreePickedIds([]);setTreeBrowse(parent);setTreeAll(false);setQ('');setOnly(false);setFiltersOpen(false);clearTechnical()
+   setTreeDeleteNotice(label+' SPOSTATI IN '+path+'. TUTTI I MATERIALI, LE NOTE E LE SOTTOCARTELLE SONO CONSERVATI.')
   }
  }
  function treeTile(n){
-  const keys=uniq(treeBranch(treePublished,n.id).flatMap(x=>x.keys)),rows=keys.map(k=>index.get(k)).filter(Boolean),row=rows.find(r=>haFoto(r.code)||safePhoto(r.photo))||rows[0]
+  const row=personalNodePhoto(treePublished,n,index)
   const tile=<button type="button" className="rg-tile" key={n.id} onClick={()=>navigateTree(n.id)}><div className="rg-tile-photo">{row?<ProductPhoto key={row.code} row={row} size={168}/>:<span style={{fontSize:48}} aria-hidden="true">📁</span>}</div><div className="rg-tile-name">{n.name}<span aria-hidden="true">›</span></div></button>
-  return <div key={n.id} className="rg-personal-cart-card">{tile}<div className="rg-personal-actions"><button type="button" className="rg-btn rg-light" aria-label={'SPOSTA '+n.name} disabled={fileArchive.busy} onClick={()=>askMovePersonalNode(n)}>SPOSTA</button>{canDeletePersonalCart(n)&&<button type="button" className="rg-btn rg-personal-delete" aria-label={'ELIMINA CARRELLO '+n.name} disabled={fileArchive.busy} onClick={()=>askDeletePersonalCart(n)}>ELIMINA CARRELLO</button>}</div></div>
+  return <div key={n.id} className={'rg-personal-cart-card'+(treePickedIds.includes(n.id)?' rg-personal-picked':'')}>{tile}<label className="rg-personal-pick" title={'SELEZIONA '+n.name}><input type="checkbox" aria-label={'SELEZIONA '+n.name} checked={treePickedIds.includes(n.id)} disabled={fileArchive.busy||treeMoveIds.length>0} onChange={e=>toggleTreePicked(n.id,e.target.checked)}/></label><div className="rg-personal-actions"><button type="button" className="rg-btn rg-light" aria-label={'SPOSTA '+n.name} disabled={fileArchive.busy} onClick={()=>askMovePersonalNode(n)}>SPOSTA</button>{canDeletePersonalCart(n)&&<button type="button" className="rg-btn rg-personal-delete" aria-label={'ELIMINA CARRELLO '+n.name} disabled={fileArchive.busy} onClick={()=>askDeletePersonalCart(n)}>ELIMINA CARRELLO</button>}</div></div>
  }
  const treeSearchVisible=(!directMode||!!directSource&&!directReview)&&!treeBuilder&&(!treeEditing||treePick)&&(!treeOperational||treeBrowseNode)
  const browseTile=(name,ids,fn,key)=>{const rows=ids.map(id=>byId.get(id)).filter(Boolean).map(r=>index.get(materialKey(r))).filter(Boolean);const row=rows.find(r=>haFoto(r.code)||safePhoto(r.photo))||rows[0];return <button type="button" key={key} className="rg-tile" onClick={fn}><div className="rg-tile-photo">{row?<ProductPhoto key={row.code} row={row} size={168}/>:<span className="rg-tile-placeholder">FOTO DA VERIFICARE</span>}</div><div className="rg-tile-name">{name}<span aria-hidden="true">›</span></div></button>}
@@ -1039,7 +1099,7 @@ export default function RicercaGuidata220({onInsert,onClose,disabled,existing=[]
    {scope==='catalogo'&&<div className="rg-tools rg-catalog-switch">{[['guided','AMBIENTI DI LAVORO'],['original','CARRELLI ORIGINALI'],['editor','CREAZIONE CATALOGO'],['published','CATALOGO PERSONALIZZATO'],['all','TUTTI I MATERIALI']].map(([key,title])=><button type="button" key={key} className={'rg-chip'+(catalogView===key?' rg-active':'')} onClick={()=>switchCatalogView(key)}>{title}</button>)}</div>}
    {treeBuilder&&<PersonalCartBuilder archive={fileArchive} carts={editableCarts} index={index} loading={sources.loading} initialGroup={builderStartGroup} onExit={()=>switchCatalogView('original')} onCatalog={()=>switchCatalogView('published')} onEditor={()=>switchCatalogView('editor')}/>}
    {treeEditing&&<><div hidden={!!treePick}><FileCatalogEditor archive={fileArchive} nodeId={treeNode} onNavigate={setTreeNode} carts={editableCarts} index={index} onPickMaterials={beginTreePick} loading={sources.loading}/></div>{treePick&&<div className="rg-breadcrumb"><h3>AGGIUNGI MATERIALI / {fileArchive.doc.draft.find(n=>n.id===treePick)?.name}</h3><button type="button" className="rg-btn" onClick={()=>{if(!selectedCount||confirm('Annullare le spunte di questa ricerca?'))endTreePick()}}>INDIETRO</button></div>}{treePick&&fileArchive.status&&<p className="rg-msg">{fileArchive.status}</p>}</>}
-   {treeOperational&&<div className="rg-work-browser"><style>{'.rg-personal-cart-card{display:flex;flex-direction:column;min-width:0;gap:6px}.rg-personal-cart-card>.rg-tile{width:100%;flex:1}.rg-personal-actions{display:flex;gap:6px;flex-wrap:wrap}.rg-personal-actions .rg-btn{flex:1;min-height:44px;font-size:clamp(11px,1.5vw,15px)}.rg-personal-move{padding:14px;background:white;border:1px solid #cbd6da;border-radius:10px;margin:12px 0}.rg-personal-move select{flex:1;min-width:0;min-height:46px}.rg-personal-move h3{margin:0 0 10px;color:#21647d}.rg-personal-delete{color:#a12727!important;border:1px solid #d5a5a5!important;background:#fff!important;font-weight:750;min-height:44px}.rg-personal-confirm{padding:14px;background:#fff5f4;border:1px solid #d5a5a5;border-radius:10px;margin:12px 0}.rg-personal-confirm h3{margin:0 0 8px;color:#a12727}.rg-personal-confirm .rg-personal-danger{background:#a12727!important;border-color:#a12727!important;color:white!important}.rg-personal-confirm p{margin:6px 0 12px}.rg-personal-cart-card .rg-personal-delete{font-size:clamp(11px,1.5vw,15px)}'}</style><div className="rg-breadcrumb"><h3>{['CATALOGO PERSONALIZZATO',...treePath(treePublished,treeBrowseNode?.id).map(n=>n.name)].join(' / ')}</h3>{treeBrowseNode&&<div className="rg-tools"><button type="button" className="rg-btn rg-primary" disabled={fileArchive.busy} onClick={()=>askMovePersonalNode(treeBrowseNode)}>SPOSTA</button>{canDeletePersonalCart(treeBrowseNode)&&<button type="button" className="rg-btn rg-personal-delete" disabled={fileArchive.busy} onClick={()=>askDeletePersonalCart(treeBrowseNode)}>ELIMINA CARRELLO</button>}<button type="button" className="rg-btn" onClick={()=>navigateTree(treeBrowseNode.parent)}>INDIETRO</button></div>}</div>{treeBrowseNode&&fileArchive.ready&&<PersonalFolderNote key={treeBrowseNode.id} node={treeBrowseNode} archive={fileArchive}/>}{movePersonalSelection&&<div className="rg-personal-move" id="rg-move-personal-confirm"><h3>SPOSTA {movePersonalSelection.name.toUpperCase()}</h3><div className="rg-tools"><label htmlFor="rg-move-personal-target"><b>AMBIENTE DI DESTINAZIONE</b></label><select id="rg-move-personal-target" value={treeMoveTarget} disabled={fileArchive.busy} onChange={e=>{setTreeMoveTarget(e.target.value);setTreeDeleteNotice('')}}><option value="">SCEGLI AMBIENTE</option>{movePersonalSelection.parent!==null&&<option value="__ROOT__">CATALOGO PERSONALIZZATO (LIVELLO PRINCIPALE)</option>}{moveTargets.map(t=><option key={t.id} value={t.id}>{t.path.toUpperCase()}</option>)}</select></div><div className="rg-tools"><button type="button" className="rg-btn rg-light" disabled={fileArchive.busy} onClick={()=>{setTreeMoveId(null);setTreeMoveTarget('');setTreeDeleteNotice('');setTreeDeleteAttempted(false)}}>ANNULLA</button><button type="button" className="rg-btn rg-green" disabled={!treeMoveTarget||fileArchive.busy} onClick={confirmMovePersonalNode}>{fileArchive.busy?'SPOSTAMENTO…':'SPOSTA NELL’AMBIENTE'}</button></div></div>}{deletePersonalNode&&<div className="rg-personal-confirm" id="rg-delete-personal-confirm" role="alertdialog" aria-label="CONFERMA ELIMINAZIONE CARRELLO"><h3>ELIMINARE {deletePersonalNode.name}?</h3><p>SARÀ ELIMINATA SOLO LA COPIA PERSONALIZZATA ({deletePersonalNode.keys.length} MATERIALI). IL CARRELLO ORIGINALE RIMANE INVARIATO.</p><div className="rg-tools"><button type="button" className="rg-btn rg-light" disabled={fileArchive.busy} onClick={()=>{setTreeDeleteId(null);setTreeDeleteAttempted(false)}}>ANNULLA</button><button type="button" className="rg-btn rg-personal-danger" disabled={fileArchive.busy} onClick={deletePersonalCart}>{fileArchive.busy?'ELIMINAZIONE…':'CONFERMA ELIMINAZIONE'}</button></div></div>}{treeDeleteNotice&&<p className="rg-msg" role="status">{treeDeleteNotice}</p>}{treeDeleteAttempted&&!treeDeleteNotice&&fileArchive.status&&<p className="rg-msg" role="status">{fileArchive.status.toUpperCase()}</p>}{treeDeleteAttempted&&fileArchive.status?.includes('altro dispositivo')&&<button type="button" className="rg-btn rg-light" disabled={fileArchive.busy} onClick={fileArchive.refresh}>SINCRONIZZA</button>}{!fileArchive.ready?<p className="rg-muted">{fileArchive.status||'CARICAMENTO CATALOGO ONLINE…'} <button type="button" className="rg-chip" onClick={()=>switchCatalogView('editor')}>CREAZIONE CATALOGO</button></p>:!treePublished.length?<p className="rg-muted">Non hai ancora pubblicato file. Crea la struttura e premi AGGIORNA CATALOGO. <button type="button" className="rg-chip" onClick={()=>switchCatalogView('editor')}>CREAZIONE CATALOGO</button></p>:<>{treeBrowseNode&&treeBrowseChildren.length>0&&<button type="button" className="rg-btn rg-primary" onClick={()=>{setTreeAll(v=>!v);setFiltersOpen(!treeAll);clearTechnical()}}>{treeAll?'MOSTRA SOLO MATERIALI DIRETTI':'TUTTI I MATERIALI DELLA CARTELLA'}</button>}<div className="rg-tiles">{treeBrowseChildren.map(treeTile)}</div></>}</div>}
+   {treeOperational&&<div className="rg-work-browser"><style>{'.rg-personal-cart-card{position:relative;display:flex;flex-direction:column;min-width:0;gap:6px}.rg-personal-pick{position:absolute;top:8px;right:8px;width:46px;height:46px;display:grid;place-items:center;background:#fff;border:1px solid #b7c8ce;border-radius:8px;box-shadow:0 2px 6px #17323f22;cursor:pointer;z-index:1}.rg-personal-pick input{width:26px!important;height:26px!important;accent-color:#24846b!important}.rg-personal-picked>.rg-tile{outline:2px solid #24846b;background:#e8f5ef}.rg-personal-bulk{position:sticky;bottom:0;z-index:4;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px;background:white;border:1px solid #cbd6da;border-radius:10px;box-shadow:0 -4px 12px #17323f20;margin:8px 0}.rg-personal-bulk strong{color:#21647d;font-size:clamp(13px,1.7vw,19px)}.rg-personal-bulk .rg-green{flex:1;min-height:44px}.rg-personal-bulk .rg-btn{min-height:44px}.rg-personal-move{scroll-margin-top:85px}.rg-personal-move-list{max-height:140px;overflow:auto;margin:8px 0;font-size:14px;color:#354b55}.rg-personal-cart-card>.rg-tile{width:100%;flex:1}.rg-personal-actions{display:flex;gap:6px;flex-wrap:wrap}.rg-personal-actions .rg-btn{flex:1;min-height:44px;font-size:clamp(11px,1.5vw,15px)}.rg-personal-move{padding:14px;background:white;border:1px solid #cbd6da;border-radius:10px;margin:12px 0}.rg-personal-move select{flex:1;min-width:0;min-height:46px}.rg-personal-move h3{margin:0 0 10px;color:#21647d}.rg-personal-delete{color:#a12727!important;border:1px solid #d5a5a5!important;background:#fff!important;font-weight:750;min-height:44px}.rg-personal-confirm{padding:14px;background:#fff5f4;border:1px solid #d5a5a5;border-radius:10px;margin:12px 0}.rg-personal-confirm h3{margin:0 0 8px;color:#a12727}.rg-personal-confirm .rg-personal-danger{background:#a12727!important;border-color:#a12727!important;color:white!important}.rg-personal-confirm p{margin:6px 0 12px}.rg-personal-cart-card .rg-personal-delete{font-size:clamp(11px,1.5vw,15px)}'}</style><div className="rg-breadcrumb"><h3>{['CATALOGO PERSONALIZZATO',...treePath(treePublished,treeBrowseNode?.id).map(n=>n.name)].join(' / ')}</h3>{treeBrowseNode&&<div className="rg-tools"><button type="button" className="rg-btn rg-primary" disabled={fileArchive.busy} onClick={()=>askMovePersonalNode(treeBrowseNode)}>SPOSTA</button>{canDeletePersonalCart(treeBrowseNode)&&<button type="button" className="rg-btn rg-personal-delete" disabled={fileArchive.busy} onClick={()=>askDeletePersonalCart(treeBrowseNode)}>ELIMINA CARRELLO</button>}<button type="button" className="rg-btn" onClick={()=>navigateTree(treeBrowseNode.parent)}>INDIETRO</button></div>}</div>{treeBrowseNode&&fileArchive.ready&&<PersonalFolderNote key={'note-'+treeBrowseNode.id} node={treeBrowseNode} archive={fileArchive}/>} {treeBrowseNode&&fileArchive.ready&&treeBrowseChildren.length>0&&<PersonalFolderCover key={'cover-'+treeBrowseNode.id} node={treeBrowseNode} archive={fileArchive} index={index}/>}{movePersonalSelection&&<div className="rg-personal-move" id="rg-move-personal-confirm"><h3>SPOSTA {movePersonalSelections.length===1?movePersonalSelection.name.toUpperCase():movePersonalSelections.length+' CARRELLI / CARTELLE'}</h3>{movePersonalSelections.length>1&&<ul className="rg-personal-move-list">{movePersonalSelections.map(n=><li key={n.id}>{n.name}</li>)}</ul>}<div className="rg-tools"><label htmlFor="rg-move-personal-target"><b>AMBIENTE DI DESTINAZIONE</b></label><select id="rg-move-personal-target" value={treeMoveTarget} disabled={fileArchive.busy} onChange={e=>{setTreeMoveTarget(e.target.value);setTreeDeleteNotice('')}}><option value="">SCEGLI AMBIENTE</option>{!moveCurrentParents.has(null)&&<option value="__ROOT__">CATALOGO PERSONALIZZATO (LIVELLO PRINCIPALE)</option>}{moveTargets.map(t=><option key={t.id} value={t.id}>{t.path.toUpperCase()}</option>)}</select></div><div className="rg-tools"><button type="button" className="rg-btn rg-light" disabled={fileArchive.busy} onClick={()=>{setTreeMoveIds([]);setTreeMoveTarget('');setTreeDeleteNotice('');setTreeDeleteAttempted(false)}}>ANNULLA</button><button type="button" className="rg-btn rg-green" disabled={!treeMoveTarget||fileArchive.busy} onClick={confirmMovePersonalNode}>{fileArchive.busy?'SPOSTAMENTO…':movePersonalSelections.length>1?'SPOSTA '+movePersonalSelections.length+' SELEZIONATI':'SPOSTA NELL’AMBIENTE'}</button></div></div>}{deletePersonalNode&&<div className="rg-personal-confirm" id="rg-delete-personal-confirm" role="alertdialog" aria-label="CONFERMA ELIMINAZIONE CARRELLO"><h3>ELIMINARE {deletePersonalNode.name}?</h3><p>SARÀ ELIMINATA SOLO LA COPIA PERSONALIZZATA ({deletePersonalNode.keys.length} MATERIALI). IL CARRELLO ORIGINALE RIMANE INVARIATO.</p><div className="rg-tools"><button type="button" className="rg-btn rg-light" disabled={fileArchive.busy} onClick={()=>{setTreeDeleteId(null);setTreeDeleteAttempted(false)}}>ANNULLA</button><button type="button" className="rg-btn rg-personal-danger" disabled={fileArchive.busy} onClick={deletePersonalCart}>{fileArchive.busy?'ELIMINAZIONE…':'CONFERMA ELIMINAZIONE'}</button></div></div>}{treeDeleteNotice&&<p className="rg-msg" role="status">{treeDeleteNotice}</p>}{treeDeleteAttempted&&!treeDeleteNotice&&fileArchive.status&&<p className="rg-msg" role="status">{fileArchive.status.toUpperCase()}</p>}{treeDeleteAttempted&&fileArchive.status?.includes('altro dispositivo')&&<button type="button" className="rg-btn rg-light" disabled={fileArchive.busy} onClick={fileArchive.refresh}>SINCRONIZZA</button>}{!fileArchive.ready?<p className="rg-muted">{fileArchive.status||'CARICAMENTO CATALOGO ONLINE…'} <button type="button" className="rg-chip" onClick={()=>switchCatalogView('editor')}>CREAZIONE CATALOGO</button></p>:!treePublished.length?<p className="rg-muted">Non hai ancora pubblicato file. Crea la struttura e premi AGGIORNA CATALOGO. <button type="button" className="rg-chip" onClick={()=>switchCatalogView('editor')}>CREAZIONE CATALOGO</button></p>:<>{treeBrowseNode&&treeBrowseChildren.length>0&&<button type="button" className="rg-btn rg-primary" onClick={()=>{setTreeAll(v=>!v);setFiltersOpen(!treeAll);clearTechnical()}}>{treeAll?'MOSTRA SOLO MATERIALI DIRETTI':'TUTTI I MATERIALI DELLA CARTELLA'}</button>}<div className="rg-tiles">{treeBrowseChildren.map(treeTile)}</div>{treeBrowseChildren.length>0&&!movePersonalSelection&&<div className="rg-personal-bulk"><strong>{treePickedNodes.length} SELEZIONATI</strong><button type="button" className="rg-btn rg-light" disabled={fileArchive.busy} onClick={()=>setTreePickedIds(treePickedNodes.length===treeBrowseChildren.length?[]:treeBrowseChildren.map(n=>n.id))}>{treePickedNodes.length===treeBrowseChildren.length?'DESELEZIONA TUTTI':'SELEZIONA TUTTI'}</button><button type="button" className="rg-btn rg-green" disabled={!treePickedNodes.length||fileArchive.busy} onClick={()=>startPersonalMove(treePickedNodes.map(n=>n.id))}>SPOSTA SELEZIONATI ({treePickedNodes.length})</button></div>}</>}</div>}
    {personalMode&&<><div hidden={!!editableCart}><EditableCatalog carts={editableCarts} index={index} loading={sources.loading} onOpen={openEditable}/></div>{editableCart&&<div className="rg-breadcrumb"><h3>CATALOGO MODIFICABILE / {editableCart.label||editCart?.name}</h3><button type="button" className="rg-btn" onClick={closeEditable}>INDIETRO</button></div>}</>}
    {scope==='catalogo'&&catalogView==='guided'&&(!text(q)||workChoice)&&<WorkMenu config={workConfig} setConfig={setWorkConfig} catalog={workCatalog} index={index} choice={workChoice} onChoose={chooseWork} showUnverified={showUnverified} setShowUnverified={setShowUnverified} stock={effectiveWorkStock} note={workNotice}/>}
    {scope==='catalogo'&&catalogView==='original'&&(directMode?!directReview:!text(q))&&<div className="rg-work-browser"><div className="rg-breadcrumb"><h3>{['CARRELLI ORIGINALI',currentEnv?.name,currentCart?.name].filter(Boolean).join(' / ')}</h3>{currentEnv&&<button type="button" className="rg-btn" onClick={()=>cart?chooseCart(''):chooseEnv('')}>INDIETRO</button>}</div>{!currentEnv?<div className="rg-tiles">{envs.map(e=>browseTile(e.name,e.carts.flatMap(c=>c.ids),()=>chooseEnv(e.id),e.id))}</div>:!cart?<>{directMode?<label className="rg-check"><input type="checkbox" checked={directShowMoved} onChange={e=>setDirectShowMoved(e.target.checked)}/> MOSTRA CARRELLI GIÀ SELEZIONATI</label>:<button type="button" className="rg-btn rg-primary" onClick={()=>chooseCart('__all__')}>TUTTI I MATERIALI DELL'AMBIENTE</button>}<div className="rg-tiles">{[...currentEnv.carts].sort((a,b)=>cmp.compare(a.name,b.name)).map(c=>directMode?directTile(c):browseTile(c.name,c.ids,()=>chooseCart(c.id),c.id))}</div></>:null}</div>}
